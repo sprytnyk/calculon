@@ -306,6 +306,9 @@ def apply(app: QApplication, theme: Theme) -> None:
         QStatusBar QLabel {{ color: {theme.muted}; padding: 0 6px; }}
         QStatusBar QLabel#total {{ color: {theme.result}; font-weight: 600; }}
         QStatusBar QLabel#vimMode {{ color: {theme.text}; font-weight: 600; }}
+        QStatusBar QWidget#vimCommandBar QLabel {{ color: {theme.text}; padding: 0; }}
+        QStatusBar QWidget#vimCommandBar QLineEdit {{ background: transparent; border: none;
+                                                     color: {theme.text}; padding: 0; }}
         QTreeWidget {{ background: {theme.sidebar}; border: none; outline: 0;
                        show-decoration-selected: 0; }}
         QTreeWidget::item {{ padding: 4px 2px; }}

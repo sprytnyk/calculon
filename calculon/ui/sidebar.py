@@ -26,6 +26,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QMenu,
     QStyle,
@@ -126,6 +127,7 @@ class Sidebar(QWidget):
     new_sheet = Signal(str)  # directory
     new_directory = Signal(str)  # parent directory
     rename = Signal(str)
+    move_requested = Signal(str, str)
     trash = Signal(str)
     restore = Signal(str)
     delete_forever = Signal(str)
@@ -145,6 +147,7 @@ class Sidebar(QWidget):
         self.expanded: set[str] = {str(k) for k in (saved if isinstance(saved, list) else [saved])}
         self.expanded.discard("")
         self.current: tuple[str, str] | None = None  # (kind, key) of the open sheet
+        self._move_source: tuple[str, str] | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 4)
         layout.setSpacing(6)
@@ -153,6 +156,10 @@ class Sidebar(QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda: self.rebuild())
         layout.addWidget(self.search)
+        self.move_notice = QLabel()
+        self.move_notice.setWordWrap(True)
+        self.move_notice.hide()
+        layout.addWidget(self.move_notice)
         self.tree = SheetTree()
         self.tree.itemClicked.connect(self._clicked)
         self.tree.itemActivated.connect(self._clicked)
@@ -178,7 +185,7 @@ class Sidebar(QWidget):
         self._rename_action = QAction(self)
         self._rename_action.setShortcut(QKeySequence(Qt.Key.Key_F2))
         self._rename_action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        self._rename_action.triggered.connect(self._rename_selected)
+        self._rename_action.triggered.connect(self.rename_current)
         self._delete_action = QAction(self)
         self._delete_action.setShortcut(QKeySequence(QKeySequence.StandardKey.Delete))
         self._delete_action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -305,6 +312,8 @@ class Sidebar(QWidget):
                     sec.addChild(it)
                 sec.setExpanded(True)
             sec = self._item(self.t("sheets").upper(), SECTION, "")
+            if self._move_source is not None:
+                sec.setFlags(sec.flags() | Qt.ItemFlag.ItemIsSelectable)
             tree.addTopLevelItem(sec)
 
             def add(parent: QTreeWidgetItem, nodes) -> None:
@@ -404,6 +413,7 @@ class Sidebar(QWidget):
                 if is_dir:
                     add_trashed(it, path, name, original)
             trash.setExpanded(TRASH_DIR in self.expanded)
+            self._show_move_destinations(self.moving)
         selected = self._find(*selected_row) if selected_row else None
         if selected is None and self.current:
             selected = self._find(*self.current)
@@ -489,6 +499,8 @@ class Sidebar(QWidget):
         return ""
 
     def _clicked(self, item: QTreeWidgetItem) -> None:
+        if self.moving:
+            return
         data = item.data(0, ROLE)
         if not data:
             return
@@ -516,10 +528,89 @@ class Sidebar(QWidget):
         it = self.tree.currentItem()
         return it.data(0, ROLE) if it else None
 
-    def _rename_selected(self) -> None:
+    def rename_current(self) -> None:
         data = self._selected()
         if data and data[0] in (SHEET, PINNED, DIRECTORY):
             self.rename.emit(data[1])
+
+    def pin_current(self) -> None:
+        data = self._selected()
+        if data and data[0] in (SHEET, PINNED):
+            if self.store.is_pinned(data[1]):
+                self._unpin(data[1])
+            else:
+                self._pin(data[1])
+
+    def show_current_in_directory(self) -> None:
+        data = self._selected()
+        if data and data[0] in (SHEET, PINNED, DIRECTORY):
+            self.show_in_directory.emit(data[1])
+
+    @property
+    def moving(self) -> bool:
+        return self._move_source is not None
+
+    def _show_move_destinations(self, moving: bool) -> None:
+        for index in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(index)
+            data = item.data(0, ROLE)
+            if data and (tuple(data) == (SECTION, PINNED) or data[0] in (HELP, TRASH)):
+                item.setHidden(moving)
+
+    def start_move(self) -> None:
+        data = self._selected()
+        if not data or data[0] not in (SHEET, PINNED, DIRECTORY):
+            return
+        self._move_source = tuple(data)
+        self._delete_action.setEnabled(False)
+        self._rename_action.setEnabled(False)
+        self.btn_sheet.setEnabled(False)
+        self.btn_directory.setEnabled(False)
+        self.tree.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop)
+        self.move_notice.setText(self.t("vim_move_notice", name=self.store.display_name(data[1])))
+        self.move_notice.show()
+        if self.search.text():
+            self.search.clear()
+        self.search.setEnabled(False)
+        if data[0] == PINNED:
+            item = self._find(SHEET, data[1])
+            if item is not None:
+                self._show_current(item)
+        self._show_move_destinations(True)
+        root = self._find(SECTION, "")
+        if root is not None:
+            root.setFlags(root.flags() | Qt.ItemFlag.ItemIsSelectable)
+
+    def cancel_move(self) -> None:
+        source, self._move_source = self._move_source, None
+        if source is None:
+            return
+        self._delete_action.setEnabled(True)
+        self._rename_action.setEnabled(True)
+        self.btn_sheet.setEnabled(True)
+        self.btn_directory.setEnabled(True)
+        self.search.setEnabled(True)
+        self.tree.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.move_notice.hide()
+        self._show_move_destinations(False)
+        root = self._find(SECTION, "")
+        if root is not None:
+            root.setFlags(root.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+        if self._selected() == (SECTION, ""):
+            item = self._find(*source)
+            if item is not None:
+                self.tree.setCurrentItem(item)
+
+    def finish_move(self) -> None:
+        data = self._selected()
+        if self._move_source is None or not data:
+            return
+        kind, destination = data
+        if kind != DIRECTORY and (kind, destination) != (SECTION, ""):
+            return
+        source = self._move_source[1]
+        self.cancel_move()
+        self.move_requested.emit(source, destination)
 
     def _trash_selected(self) -> None:
         data = self._selected()
@@ -544,6 +635,8 @@ class Sidebar(QWidget):
             self.restore.emit(data[1])
 
     def _menu(self, pos: QPoint) -> None:
+        if self.moving:
+            return
         item = self.tree.itemAt(pos)
         data = item.data(0, ROLE) if item else None
         kind, key = data if data else (SECTION, "")

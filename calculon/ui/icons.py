@@ -16,6 +16,7 @@ from ..paths import ARROWS, ICONS
 # our name -> Phosphor name, for updating the set later
 SOURCES = {
     "sheet": "file-text",
+    "save": "floppy-disk",
     "new_sheet": "file-plus",
     "directory": "folder-simple",
     "new_directory": "folder-simple-plus",
@@ -81,7 +82,7 @@ NAMES = frozenset(SOURCES)
 
 # Each icon gets a colour by what it does; the theme supplies the actual shades.
 GROUPS = {
-    "sheet": "blue", "new_sheet": "blue", "help": "blue", "about": "blue",
+    "sheet": "blue", "new_sheet": "blue", "help": "blue", "about": "blue", "save": "blue",
     "directory": "amber", "new_directory": "amber", "open_directory": "amber",
     "cut": "violet", "copy": "violet", "paste": "violet", "select_all": "violet",
     "insert_total": "blue", "insert_reference": "blue",

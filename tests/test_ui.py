@@ -285,6 +285,12 @@ def test_directory_dialog_fits_the_error(app, tmp_path) -> None:
         themes.apply(app, GLACIER_DARK)
 
 
+def test_editor_has_initial_focus(window) -> None:
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    assert window.focusWidget() is window.editor
+
+
 def test_typing_saves_and_calculates(window, app) -> None:
     window.new_sheet("")
     window.editor.setPlainText("a = 5\na * 2")
@@ -292,6 +298,22 @@ def test_typing_saves_and_calculates(window, app) -> None:
     assert window.editor.result_text(1) == "10"
     window.save_current()
     assert window.store.read(window.current[1]) == "a = 5\na * 2"
+
+
+@pytest.mark.parametrize("mode", ["plain", "normal", "insert"])
+def test_save_shortcut_saves_before_autosave(window, mode) -> None:
+    window.settings.vim_mode = mode != "plain"
+    window.apply_settings()
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    window.editor.setFocus()
+    if mode == "insert":
+        QTest.keyClicks(window.editor, "i")
+    window.editor.setPlainText("manual save")
+    assert window._save_timer.isActive()
+    QTest.keySequence(window.editor, QKeySequence.StandardKey.Save)
+    assert window.store.read(window.current[1]) == "manual save"
+    assert not window._save_timer.isActive()
 
 
 def test_high_precision_total_updates(window, app) -> None:

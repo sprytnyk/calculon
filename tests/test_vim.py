@@ -91,6 +91,106 @@ def test_normal_mode_types_nothing_and_edits_like_vim(vim) -> None:
     assert ed.toPlainText() == TEXT
 
 
+def command(window, source, text: str) -> None:
+    source.setFocus()
+    QTest.keyClicks(source, ":")
+    field = window.vim_command_bar.field
+    assert field.hasFocus()
+    QTest.keyClicks(field, text)
+    QTest.keyClick(field, Qt.Key.Key_Return)
+
+
+def test_write_command_saves_and_autosave_still_works(vim, app) -> None:
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    ed, path = vim.editor, vim.current[1]
+    ed.setPlainText("first edit")
+    assert vim._save_timer.isActive()
+    command(vim, ed, "w")
+    assert vim.store.read(path) == "first edit"
+    assert not vim._save_timer.isActive()
+    ed.setPlainText("second edit")
+    assert vim._save_timer.isActive()
+    vim._save_timer.timeout.emit()
+    assert vim.store.read(path) == "second edit"
+
+
+def test_command_line_appears_in_status_bar_without_moving_total(vim, app) -> None:
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    ed, bar = vim.editor, vim.statusBar()
+    ed.setFocus()
+    QTest.keyClicks(ed, "i")
+    pump(app)
+    mode_x = vim.vim_mode_label.mapTo(bar, QPoint()).x()
+    esc(ed)
+    total_x = off_centre(vim.total_label, app)
+    height = bar.height()
+    QTest.keyClicks(ed, ":")
+    pump(app)
+    command_bar = vim.vim_command_bar
+    assert command_bar.isVisible()
+    assert bar.isAncestorOf(command_bar)
+    assert command_bar.mapTo(bar, QPoint()).x() == mode_x
+    assert off_centre(vim.total_label, app) == total_x
+    assert bar.height() == height
+    esc(command_bar.field)
+    assert ed.hasFocus()
+    QTest.keyClicks(ed, "i")
+    vim.sidebar.tree.setFocus()
+    QTest.keyClicks(vim.sidebar.tree, ":")
+    pump(app)
+    assert vim.vim_mode_label.isHidden()
+    assert command_bar.mapTo(bar, QPoint()).x() == mode_x
+    esc(command_bar.field)
+    assert vim.sidebar.tree.hasFocus()
+    assert vim.vim_mode_label.isVisible()
+
+
+@pytest.mark.parametrize("name", ["q", "wq"])
+def test_quit_commands_save_and_close(vim, name) -> None:
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    path = vim.current[1]
+    vim.editor.setPlainText("last edit")
+    command(vim, vim.editor, name)
+    assert vim.store.read(path) == "last edit"
+    assert not vim.isVisible()
+
+
+@pytest.mark.parametrize("name", ["q", "wq"])
+def test_quit_commands_keep_conflicting_edits_open(vim, name) -> None:
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    path = vim.current[1]
+    vim.editor.setPlainText("my edit")
+    vim.store.write(path, "external edit")
+    command(vim, vim.editor, name)
+    assert vim.isVisible()
+    assert vim.store.read(path) == "external edit"
+    assert vim.editor.toPlainText() == "my edit"
+    assert vim._sheet_conflict is not None
+
+
+def test_command_line_works_from_sidebar_and_returns_focus(vim) -> None:
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    vim.editor.setPlainText("from sidebar")
+    command(vim, vim.sidebar.tree, "w")
+    assert vim.store.read(vim.current[1]) == "from sidebar"
+    assert vim.sidebar.tree.hasFocus()
+
+
+def test_unknown_command_and_arguments_do_not_close(vim) -> None:
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    command(vim, vim.editor, "q extra")
+    assert vim.isVisible()
+    assert vim.message_label.text() == vim.t("vim_no_arguments")
+    command(vim, vim.editor, "unknown")
+    assert vim.message_label.text() == vim.t("vim_unknown_command", command="unknown")
+
+
 def test_k_shows_invalid_number_hint_in_normal_mode(vim, monkeypatch) -> None:
     ed = vim.editor
     ed.setPlainText("100 100 1")
@@ -662,6 +762,212 @@ def test_j_k_and_enter_in_the_sheet_list(vim, app) -> None:
     assert app.focusWidget() is ed
 
 
+def test_sidebar_pin_show_and_rename_keys(vim, app, monkeypatch) -> None:
+    sidebar, tree = vim.sidebar, vim.sidebar.tree
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    tree.setFocus()
+    shown = []
+    sidebar.show_in_directory.disconnect(vim.show_in_directory)
+    sidebar.show_in_directory.connect(shown.append)
+    monkeypatch.setattr(vim, "_ask_text", lambda _title, _old: ("Renamed", True))
+    tree.setCurrentItem(sidebar._find("sheet", "Untitled.txt"))
+    QTest.keyClicks(tree, "p")
+    assert vim.store.is_pinned("Untitled.txt")
+    QTest.keyClicks(tree, "o")
+    assert shown == ["Untitled.txt"]
+    QTest.keyClicks(tree, "rn")
+    assert vim.current == ("sheet", "Renamed.txt")
+    assert vim.store.is_pinned("Renamed.txt")
+    QTest.keyClicks(tree, "p")
+    assert not vim.store.is_pinned("Renamed.txt")
+
+
+def test_move_open_sheet_keeps_edits_and_undo(vim, app) -> None:
+    sidebar, tree, ed = vim.sidebar, vim.sidebar.tree, vim.editor
+    vim.store.create_directory("", "Work")
+    vim.store.pin("Untitled.txt")
+    sidebar.rebuild()
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    ed.setPlainText("original")
+    vim.save_current()
+    QTest.keyClicks(ed, "iX")
+    esc(ed)
+    tree.setFocus()
+    tree.setCurrentItem(sidebar._find("sheet", "Untitled.txt"))
+    QTest.keyClicks(tree, "m")
+    assert sidebar.moving and sidebar.move_notice.isVisible()
+    tree.setCurrentItem(sidebar._find("directory", "Work"))
+    QTest.keyClick(tree, Qt.Key.Key_Return)
+    assert vim.current == ("sheet", "Work/Untitled.txt")
+    assert vim.store.read("Work/Untitled.txt") == "Xoriginal"
+    assert vim.store.is_pinned("Work/Untitled.txt")
+    assert not sidebar.moving
+    assert tree.hasFocus()
+    QTest.keyClicks(ed, "u")
+    assert ed.toPlainText() == "original"
+
+
+def test_move_can_select_root_and_escape_cancels(vim, app) -> None:
+    sidebar, tree = vim.sidebar, vim.sidebar.tree
+    vim.store.create_directory("", "Work")
+    rel = vim.store.create_sheet("Work", "Plans", "1")
+    sidebar.expanded.add("Work")
+    sidebar.rebuild()
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    tree.setFocus()
+    tree.setCurrentItem(sidebar._find("sheet", rel))
+    QTest.keyClicks(tree, "m")
+    root = sidebar._find("section", "")
+    assert root.flags() & Qt.ItemFlag.ItemIsSelectable
+    tree.setCurrentItem(root)
+    esc(tree)
+    assert not sidebar.moving and vim.store.path(rel).exists()
+    assert not root.flags() & Qt.ItemFlag.ItemIsSelectable
+    QTest.keyClicks(tree, "m")
+    QTest.keyClicks(tree, "kk")
+    assert tree.currentItem() is root
+    QTest.keyClick(tree, Qt.Key.Key_Return)
+    assert vim.store.read("Plans.txt") == "1"
+    assert not vim.store.path(rel).exists()
+
+
+def test_delete_shortcut_is_disabled_while_moving(vim) -> None:
+    sidebar, tree = vim.sidebar, vim.sidebar.tree
+    vim.store.create_directory("", "Work")
+    sidebar.rebuild()
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    tree.setFocus()
+    tree.setCurrentItem(sidebar._find("sheet", "Untitled.txt"))
+    QTest.keyClicks(tree, "m")
+    tree.setCurrentItem(sidebar._find("directory", "Work"))
+    QTest.keyClick(tree, Qt.Key.Key_Delete)
+    QTest.keyClick(tree, Qt.Key.Key_F2)
+    assert sidebar.moving
+    assert vim.store.path("Work").is_dir()
+    assert not vim.store.trashed()
+    assert not sidebar.search.isEnabled()
+    assert not sidebar.btn_sheet.isEnabled()
+    assert not sidebar.btn_directory.isEnabled()
+    sidebar._clicked(sidebar._find("sheet", "Sheet.txt"))
+    assert vim.current == ("sheet", "Untitled.txt")
+    esc(tree)
+    assert sidebar.search.isEnabled()
+    QTest.keyClick(tree, Qt.Key.Key_Delete)
+    assert not vim.store.path("Work").exists()
+    assert vim.store.trashed() == [("Work", "Work")]
+
+
+def test_move_from_pin_stays_in_sheet_tree(vim) -> None:
+    sidebar, tree = vim.sidebar, vim.sidebar.tree
+    vim.store.pin("Untitled.txt")
+    vim.store.trash(vim.store.create_sheet("", "Discard", "1"))
+    sidebar.expanded.add(".trash")
+    sidebar.rebuild()
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    tree.setFocus()
+    tree.setCurrentItem(sidebar._find("pinned", "Untitled.txt"))
+    QTest.keyClicks(tree, "m")
+    pinned = sidebar._find("section", "pinned")
+    root = sidebar._find("section", "")
+    assert pinned.isHidden()
+    assert tree.currentItem() is sidebar._find("sheet", "Untitled.txt")
+    QTest.keyClicks(tree, "kk")
+    assert tree.currentItem() is root
+    QTest.keyClicks(tree, "jjjj")
+    last_sheet = tree.currentItem()
+    assert last_sheet.parent() is root
+    QTest.keyClicks(tree, "j")
+    assert tree.currentItem() is last_sheet
+    esc(tree)
+    assert not pinned.isHidden()
+    assert not sidebar._find("help", "").isHidden()
+    assert not sidebar._find("trash", "").isHidden()
+
+
+def test_move_does_not_overwrite_external_changes(vim) -> None:
+    sidebar, tree = vim.sidebar, vim.sidebar.tree
+    vim.store.create_directory("", "Work")
+    sidebar.rebuild()
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    vim.editor.setPlainText("local edit")
+    vim.store.write("Untitled.txt", "external edit")
+    tree.setFocus()
+    tree.setCurrentItem(sidebar._find("sheet", "Untitled.txt"))
+    QTest.keyClicks(tree, "m")
+    tree.setCurrentItem(sidebar._find("directory", "Work"))
+    QTest.keyClick(tree, Qt.Key.Key_Return)
+    assert vim.store.read("Untitled.txt") == "external edit"
+    assert not vim.store.path("Work/Untitled.txt").exists()
+    assert vim.editor.toPlainText() == "local edit"
+    assert vim._sheet_conflict is not None
+
+
+def test_move_directory_keeps_open_sheet_and_history(vim) -> None:
+    sidebar, tree = vim.sidebar, vim.sidebar.tree
+    vim.store.create_directory("", "Work")
+    vim.store.create_directory("", "Archive")
+    rel = vim.store.create_sheet("Work", "Plans", "1")
+    vim.open_sheet(rel)
+    sidebar.rebuild()
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    tree.setFocus()
+    tree.setCurrentItem(sidebar._find("directory", "Work"))
+    QTest.keyClicks(tree, "m")
+    tree.setCurrentItem(sidebar._find("directory", "Archive"))
+    QTest.keyClick(tree, Qt.Key.Key_Return)
+    assert vim.current == ("sheet", "Archive/Work/Plans.txt")
+    assert vim._sheet_history[-1] == "Archive/Work/Plans.txt"
+    assert vim.store.read("Archive/Work/Plans.txt") == "1"
+
+
+def test_move_directory_into_itself_is_rejected(vim, monkeypatch) -> None:
+    sidebar, tree = vim.sidebar, vim.sidebar.tree
+    vim.store.create_directory("", "Work")
+    vim.store.create_directory("Work", "Child")
+    sidebar.rebuild()
+    warnings = []
+    monkeypatch.setattr(
+        "calculon.ui.main_window.QMessageBox.warning", lambda *args: warnings.append(args[-1])
+    )
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    tree.setFocus()
+    tree.setCurrentItem(sidebar._find("directory", "Work"))
+    QTest.keyClicks(tree, "m")
+    tree.setCurrentItem(sidebar._find("directory", "Work/Child"))
+    QTest.keyClick(tree, Qt.Key.Key_Return)
+    assert warnings
+    assert vim.store.path("Work/Child").is_dir()
+    assert not sidebar.moving
+
+
+def test_rename_prefix_and_move_cancel_when_vim_is_disabled(vim) -> None:
+    sidebar, tree = vim.sidebar, vim.sidebar.tree
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    tree.setFocus()
+    tree.setCurrentItem(sidebar._find("sheet", "Untitled.txt"))
+    QTest.keyClicks(tree, "r")
+    assert vim.vim_pending_label.text() == "r"
+    vim.settings.vim_mode = False
+    vim.apply_settings()
+    assert vim.vim_pending_label.isHidden()
+    vim.settings.vim_mode = True
+    vim.apply_settings()
+    QTest.keyClicks(tree, "m")
+    assert sidebar.moving
+    vim.settings.vim_mode = False
+    vim.apply_settings()
+    assert not sidebar.moving
+
+
 def test_d_in_sheet_list_uses_the_existing_delete_actions(vim, app) -> None:
     store, sidebar = vim.store, vim.sidebar
     store.create_directory("", "Work")
@@ -719,6 +1025,8 @@ def test_j_k_and_enter_in_the_answers(vim, app) -> None:
     assert QGuiApplication.clipboard().text() == ed.result_text(3)
     QTest.keyClicks(results, "kx")  # x does nothing here, it's not the sheet
     assert ed.textCursor().blockNumber() == 0
+    QTest.keyClicks(results, "y")
+    assert QGuiApplication.clipboard().text() == ed.result_text(0)
     assert ed.toPlainText() == "rent = $900\n\n// food\nfood = $300"
 
 

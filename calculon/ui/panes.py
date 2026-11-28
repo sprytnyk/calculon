@@ -4,12 +4,12 @@ j and k move and Enter opens or copies. In the sheet, side-vim reads Ctrl+W and 
 jump through its window hook."""
 
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QFocusEvent, QKeyEvent
 from PySide6.QtWidgets import QApplication, QWidget
 from side_vim.keys import key_token, map_layout
 
 from .editor import SheetEdit
-from .sidebar import Sidebar
+from .sidebar import DIRECTORY, PINNED, SHEET, TRASHED, TRASHED_DIR, Sidebar
 
 WINDOW = "<C-w>"
 # the key after Ctrl+W, read the way side-vim reads it in the sheet
@@ -24,12 +24,14 @@ class PaneKeys(QObject):
     """Vim keys on the sheet list and on the answers."""
 
     pending_changed = Signal(str)  # "^W" while it waits for the key after Ctrl+W
+    command_requested = Signal(object)
 
     def __init__(self, sidebar: Sidebar, editor: SheetEdit, parent: QObject | None = None):
         super().__init__(parent)
         self.sidebar = sidebar
         self.editor = editor
         self._waiting = False
+        self._renaming = False
         sidebar.tree.installEventFilter(self)
         editor.results.installEventFilter(self)
         editor.vim_window.connect(lambda key: self.jump(editor, key))
@@ -48,8 +50,18 @@ class PaneKeys(QObject):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
         kind = event.type()
-        if kind == QEvent.Type.FocusOut and self._waiting:
-            self._wait(False)  # a click elsewhere, or another window, drops a Ctrl+W
+        if kind == QEvent.Type.FocusOut:
+            if self._waiting:
+                self._wait(False)
+            if self._renaming:
+                self._wait_rename(False)
+            assert isinstance(event, QFocusEvent)
+            if event.reason() not in (
+                Qt.FocusReason.ActiveWindowFocusReason,
+                Qt.FocusReason.PopupFocusReason,
+                Qt.FocusReason.MenuBarFocusReason,
+            ):
+                self.sidebar.cancel_move()
             return False
         key_events = (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride)
         if kind not in key_events or not self.editor.vim_on():
@@ -60,16 +72,43 @@ class PaneKeys(QObject):
             return False  # Shift on its own, say
         if kind == QEvent.Type.ShortcutOverride:
             # after Ctrl+W every key is ours, even Ctrl+L, Calculon's own shortcut
-            if self._waiting or token == WINDOW:
+            if (
+                self._waiting
+                or self._renaming
+                or token == WINDOW
+                or (watched is self.sidebar.tree and self.sidebar.moving)
+            ):
                 event.accept()
                 return True
             return False
+        if watched is self.sidebar.tree and self.sidebar.moving:
+            if token in ("<Down>", "<Up>"):
+                return False
+            if token == "<Esc>":
+                self.sidebar.cancel_move()
+            elif token == ENTER:
+                self.sidebar.finish_move()
+            elif token in (DOWN, UP):
+                self._list_step(token)
+            elif token in ("h", "l"):
+                item = self.sidebar.tree.currentItem()
+                if item is not None:
+                    item.setExpanded(token == "l")
+            return True
+        if self._renaming:
+            self._wait_rename(False)
+            if watched is self.sidebar.tree and token == "n":
+                self.sidebar.rename_current()
+            return True
         if self._waiting:
             self._wait(False)
             self.jump(watched, WINDOW_KEYS.get(token, token))
             return True  # a key that isn't h or l ends the wait and does nothing, as in vim
         if token == WINDOW:
             self._wait(True)
+            return True
+        if token == ":":
+            self.command_requested.emit(watched)
             return True
         if watched is self.sidebar.tree:
             return self._list_key(token)
@@ -85,18 +124,45 @@ class PaneKeys(QObject):
         self._waiting = on
         self.pending_changed.emit("^W" if on else "")
 
+    def _wait_rename(self, on: bool) -> None:
+        self._renaming = on
+        self.pending_changed.emit("r" if on else "")
+
+    def reset(self) -> None:
+        if self._waiting:
+            self._wait(False)
+        if self._renaming:
+            self._wait_rename(False)
+        self.sidebar.cancel_move()
+
+    def _list_step(self, token: str) -> None:
+        key = Qt.Key.Key_Down if token == DOWN else Qt.Key.Key_Up
+        arrow = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(self.sidebar.tree, arrow)
+
     def _list_key(self, token: str) -> bool:
         if token == "d":
             self.sidebar.delete_current()
             return True
         if token == "r":
-            self.sidebar.restore_current()
+            data = self.sidebar._selected()
+            if data and data[0] in (TRASHED, TRASHED_DIR):
+                self.sidebar.restore_current()
+            elif data and data[0] in (SHEET, PINNED, DIRECTORY):
+                self._wait_rename(True)
+            return True
+        if token == "p":
+            self.sidebar.pin_current()
+            return True
+        if token == "o":
+            self.sidebar.show_current_in_directory()
+            return True
+        if token == "m":
+            self.sidebar.start_move()
             return True
         if token in (DOWN, UP):
-            key = Qt.Key.Key_Down if token == DOWN else Qt.Key.Key_Up
             # the list's own arrow keys, so j and k skip the section titles as arrows do
-            arrow = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
-            QApplication.sendEvent(self.sidebar.tree, arrow)
+            self._list_step(token)
             return True
         if token == ENTER:
             if self.sidebar.open_current():
@@ -109,7 +175,7 @@ class PaneKeys(QObject):
         if token in (DOWN, UP):
             results.step(forward=token == DOWN)
             return True
-        if token == ENTER:
+        if token in (ENTER, "y"):
             results.copy_line(self.editor.textCursor().blockNumber())
             return True
         return False

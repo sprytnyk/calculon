@@ -2,9 +2,7 @@
 
 import sys
 
-from side_vim import Mode
-from side_vim.text import split_clusters, utf16_len
-from side_vim.unicode import char_class
+from side_vim import Mode, char_class, split_clusters, utf16_len
 
 # what vim shows at the bottom left; Normal mode shows nothing
 LABELS = {
@@ -53,6 +51,7 @@ def key_rows() -> list[tuple[str, str, str]]:
         ("select_all", "vim_select", "v, V"),
         ("edit_selection", "vim_selection", "d c y x p r ~, o"),
         ("search", "vim_search", "/ ?, n N"),
+        ("sheet", "vim_save", ":w, :wq, :q"),
         ("sheet", "vim_sheet_history", f"{ctrl('O')}, {ctrl('I')}"),
         ("search", "vim_hint", "K"),
         ("spell_add", "vim_spell_next", "]s [s"),
@@ -65,6 +64,11 @@ def key_rows() -> list[tuple[str, str, str]]:
         ("sidebar", "vim_panes", f"{ctrl('W')} h, {ctrl('W')} l"),
         ("move", "vim_list_move", "j k"),
         ("accept", "vim_list_enter", "Enter"),
+        ("copy", "vim_copy_answer", "y"),
         ("trash", "vim_list_delete", "d"),
         ("restore", "vim_list_restore", "r"),
+        ("pin", "vim_list_pin", "p"),
+        ("open_directory", "vim_list_show", "o"),
+        ("rename", "vim_list_rename", "rn"),
+        ("move", "vim_list_relocate", "m"),
     ]

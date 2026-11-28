@@ -655,6 +655,7 @@ class SheetEdit(QPlainTextEdit):
     vim_mode_changed = Signal(str)  # what the status bar shows: "" or "-- INSERT --"
     vim_pending_changed = Signal(str)  # keys typed so far, like "2d"
     vim_search = Signal(bool)  # / (True, forward) or ? (False)
+    vim_command = Signal()
     vim_sheet_history = Signal(bool)  # Ctrl+I (forward) or Ctrl+O (back)
     vim_window = Signal(str)  # the key after Ctrl+W, like "h"
 
@@ -801,6 +802,7 @@ class SheetEdit(QPlainTextEdit):
             self.vim.clipboard = True
             self.vim.escape_hook = self._vim_escape
             self.vim.search_hook = self.vim_search.emit
+            self.vim.command_hook = self.vim_command.emit
             self.vim.window_hook = self.vim_window.emit
             self.vim.spell_hook = self._vim_spell
             self.vim.mode_changed.connect(self._vim_mode_changed)

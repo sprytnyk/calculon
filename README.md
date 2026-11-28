@@ -35,8 +35,10 @@ Most sheets that use [Soulver's syntax](https://documentation.soulver.app/) work
 - Write in English or Ukrainian. The app menus and messages are available in both languages.
 - Organise sheets in directories, pin the ones you use often, and restore deleted sheets
   from Trash.
-- Sheets save as you type. If the file on disk and your open sheet both change,
-  choose **Reload from disk**, **Save a copy**, or **Overwrite file**.
+- Sheets save as you type. Press Ctrl+S (Cmd+S on macOS) to save immediately.
+  In Vim mode, use `:w` to save, `:q` to quit or `:wq` to save and quit.
+  If the file on disk and your open sheet both change, choose **Reload from disk**,
+  **Save a copy**, or **Overwrite file**.
 - Choose Glacier or Ember, then choose light mode, dark mode or the system setting.
   Glacier is the default.
 - Use Focus Mode in the View menu to hide the sidebar, menu bar and rates date. Press
@@ -60,6 +62,12 @@ Most sheets that use [Soulver's syntax](https://documentation.soulver.app/) work
 In Vim mode, press `d` in the sidebar to move a sheet or directory to Trash. Select an item
 you moved to Trash and press `r` to restore it or `d` to delete it permanently. To empty
 Trash, select Trash itself and press `d`.
+
+In the sheet list, `p` pins or unpins a sheet, `o` shows it in the file manager, and
+`rn` renames it. To move a sheet or directory, press `m`, select the destination
+directory and press Enter. Select the Sheets heading to move it to the top level.
+While choosing a destination, use `h` and `l` to close and open directories. Press Esc
+to cancel the move.
 
 > [!CAUTION]
 > Deleting an item from Trash or emptying Trash can't be undone.

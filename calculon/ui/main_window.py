@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from side_vim import CommandLine
 
 from ..engine import SheetResult, format_value
 from ..engine.format import MONTHS_EN, MONTHS_UK, format_time
@@ -196,6 +197,14 @@ class MainWindow(QMainWindow):
         box.addWidget(self.editor, 1)
         self.find_bar = FindBar(self.editor, self.t)
         box.addWidget(self.find_bar)
+        self.vim_command_bar = CommandLine()
+        self.vim_command_bar.setObjectName("vimCommandBar")
+        self.vim_command_bar.register("w", lambda args: self._vim_save(args, close=False))
+        self.vim_command_bar.register("wq", lambda args: self._vim_save(args, close=True))
+        self.vim_command_bar.register("q", self._vim_quit)
+        self.vim_command_bar.unknown_command.connect(
+            lambda command: self.show_message(self.t("vim_unknown_command", command=command), 5000)
+        )
         self.splitter = QSplitter()
         self.splitter.addWidget(self.sidebar)
         self.splitter.addWidget(right)
@@ -216,6 +225,7 @@ class MainWindow(QMainWindow):
         self.vim_mode_label = QLabel()
         self.vim_mode_label.setObjectName("vimMode")
         self.vim_mode_label.hide()
+        self.vim_command_bar.installEventFilter(self)
         self.vim_pending_label = QLabel()
         self.vim_pending_label.setObjectName("vimPending")
         self.vim_pending_label.hide()
@@ -232,6 +242,7 @@ class MainWindow(QMainWindow):
         left = QHBoxLayout()
         left.addWidget(self.sidebar_button)
         left.addWidget(self.vim_mode_label)
+        left.addWidget(self.vim_command_bar, 1)
         left.addStretch()
         status.addWidget(self.total_label, 0, 1)
         # a short note like "Copied $30.00" shows in the total's place for a moment
@@ -259,14 +270,16 @@ class MainWindow(QMainWindow):
         status_row = QWidget()
         status_row.setLayout(status)
         self.statusBar().addWidget(status_row, 1)
-        self.editor.vim_mode_changed.connect(lambda text: self._show_vim(self.vim_mode_label, text))
+        self.editor.vim_mode_changed.connect(self._show_vim_mode)
         self.editor.vim_pending_changed.connect(
             lambda text: self._show_vim(self.vim_pending_label, text)
         )
         self.editor.vim_search.connect(lambda forward: self.find_bar.open(backward=not forward))
+        self.editor.vim_command.connect(lambda: self.vim_command_bar.open(self.editor))
         self.editor.vim_sheet_history.connect(self._jump_sheet_history)
         # vim mode's Ctrl+W h/l between the sheet list, the sheet and its answers
         self.pane_keys = PaneKeys(self.sidebar, self.editor, self)
+        self.pane_keys.command_requested.connect(self.vim_command_bar.open)
         self.pane_keys.pending_changed.connect(
             lambda text: self._show_vim(self.vim_pending_label, text)
         )
@@ -290,6 +303,7 @@ class MainWindow(QMainWindow):
         s.new_sheet.connect(self.new_sheet)
         s.new_directory.connect(self.new_directory)
         s.rename.connect(self.rename)
+        s.move_requested.connect(self.move_item)
         s.trash.connect(self.trash)
         s.restore.connect(self.restore)
         s.delete_forever.connect(self.delete_forever)
@@ -311,6 +325,7 @@ class MainWindow(QMainWindow):
         self.apply_settings()  # sets the theme first, then builds the menus with its icons
         self._restore_window()
         self._open_initial(sheets)
+        self.editor.setFocus()
         if self.settings.spell_check:
             self.editor.viewport().installEventFilter(self)
         QTimer.singleShot(0, self.rates, self.rates.refresh_if_stale)
@@ -426,6 +441,7 @@ class MainWindow(QMainWindow):
             "Ctrl+Shift+N",
         )
         self._action(m, "open_directory", lambda: self.show_in_directory(""))
+        self._action(m, "save", self.save_current, standard_key.Save)
         m.addSeparator()
         self._action(m, "settings", self.open_settings, "Ctrl+,")
         m.addSeparator()
@@ -540,6 +556,11 @@ class MainWindow(QMainWindow):
         self.addActions(list(self._actions.values()))
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        if obj is self.vim_command_bar:
+            if event.type() == QEvent.Type.Show:
+                self.vim_mode_label.hide()
+            elif event.type() == QEvent.Type.Hide:
+                self.vim_mode_label.setVisible(bool(self.vim_mode_label.text()))
         if event.type() == QEvent.Type.Paint and obj is self.editor.viewport():
             # Start the probe after the editor's first paint.
             obj.removeEventFilter(self)
@@ -591,6 +612,9 @@ class MainWindow(QMainWindow):
         self.editor.set_results_width(s.results_width)
         self.editor.set_line_numbers(s.line_numbers)
         self.editor.set_vim(s.vim_mode)
+        if not s.vim_mode:
+            self.vim_command_bar.hide()
+            self.pane_keys.reset()
         self.sidebar.tree.vim_selection = s.vim_mode
         self.sidebar.tree.viewport().update()
         self._update_save_conflict_notice()
@@ -615,6 +639,10 @@ class MainWindow(QMainWindow):
     def _show_vim(label: QLabel, text: str) -> None:
         label.setText(text)
         label.setVisible(bool(text))
+
+    def _show_vim_mode(self, text: str) -> None:
+        self.vim_mode_label.setText(text)
+        self.vim_mode_label.setVisible(bool(text) and self.vim_command_bar.isHidden())
 
     def _load_qt_translation(self) -> None:
         """Qt's own texts (Close, OK, Cancel, Yes, No) in the UI language."""
@@ -965,6 +993,7 @@ class MainWindow(QMainWindow):
             loose.deleteLater()
         self.editor.recalculate()
         self.find_bar.sheet_changed()
+        self.vim_command_bar.hide()
         self.editor.setReadOnly(read_only)
         self.editor.vim_reset()
         self.editor._cursor_moved()
@@ -1054,6 +1083,18 @@ class MainWindow(QMainWindow):
     def save_current(self) -> bool:
         self._save_timer.stop()
         return self._sync_sheet(_SheetSync.SAVE)
+
+    def _vim_save(self, args: str, *, close: bool) -> None:
+        if args:
+            self.show_message(self.t("vim_no_arguments"), 5000)
+        elif self.save_current() and close:
+            self.close()
+
+    def _vim_quit(self, args: str) -> None:
+        if args:
+            self.show_message(self.t("vim_no_arguments"), 5000)
+        else:
+            self.close()
 
     def _sync_sheet(self, action: _SheetSync) -> bool:
         """Sync the open sheet with its file. Return True when the sheet can be closed.
@@ -1287,6 +1328,25 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, self.t("rename"), str(exc))
             return
+        self._relocated(rel, new_rel)
+
+    def move_item(self, rel: str, directory: str) -> None:
+        if rel.rpartition("/")[0] == directory:
+            return
+        if not self.save_current():
+            return
+        is_directory = self.store.path(rel).is_dir()
+        try:
+            new_rel = self.store.move(rel, directory)
+        except OSError as exc:
+            QMessageBox.warning(self, self.t("move_item"), str(exc))
+            return
+        if directory:
+            self.sidebar.expanded.add(directory)
+        self._relocated(rel, new_rel)
+        self.sidebar.rebuild(selection=(DIRECTORY if is_directory else SHEET, new_rel))
+
+    def _relocated(self, rel: str, new_rel: str) -> None:
         for cache in (self._docs, self._positions):
             for old_key in [k for k in cache if _inside(k, rel)]:
                 cache[new_rel + old_key[len(rel) :]] = cache.pop(old_key)
