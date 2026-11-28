@@ -34,41 +34,72 @@ def previous_word_width(text: str) -> int:
     return utf16_len(text[start:])
 
 
-def key_rows() -> list[tuple[str, str, str]]:
-    """(icon, translation key, keys) for the shortcuts window, side-vim's supported keys."""
+def key_sections() -> list[tuple[str, list[tuple[str, str, str]]]]:
+    """(section translation key, [(icon, translation key, keys)]) for the shortcuts window.
+    It lists the keys side-vim supports, in groups like the app's own shortcuts."""
     return [
-        ("move", "vim_move", "h j k l, w b e, W B E, 0 ^ $, gg G"),
-        ("count", "vim_count", "3w, 5G, 2dd, y3j"),
-        ("type", "vim_insert", "i a I A o O"),
-        ("delete_back", "vim_insert_delete_word", ctrl("W")),
-        ("delete_back", "vim_insert_delete_text", ctrl("U")),
-        ("operator", "vim_operators", "d c y"),
-        ("line", "vim_whole", "dd cc yy, x, D C"),
-        ("paste", "vim_paste", "p P, J"),
-        ("operator", "vim_replace", "r, 3rx"),
-        ("operator", "vim_switch_case", "~, 3~"),
-        ("undo", "vim_undo", f"u, {ctrl('R')}"),
-        ("select_all", "vim_select", "v, V"),
-        ("edit_selection", "vim_selection", "d c y x p r ~, o"),
-        ("search", "vim_search", "/ ?, n N"),
-        ("sheet", "vim_save", ":w, :wq, :q"),
-        ("sheet", "vim_sheet_history", f"{ctrl('O')}, {ctrl('I')}"),
-        ("search", "vim_hint", "K"),
-        ("spell_add", "vim_spell_next", "]s [s"),
-        ("spell_add", "vim_spell_suggest", "z="),
-        ("spell_add", "vim_spell_add", "zg, zG"),
-        ("scroll", "vim_scroll_line", f"{ctrl('E')}, {ctrl('Y')}"),
-        ("scroll", "vim_scroll_half", f"{ctrl('D')}, {ctrl('U')}"),
-        ("scroll", "vim_scroll_page", f"{ctrl('F')}, {ctrl('B')}"),
-        ("vim", "vim_normal", f"Esc, {ctrl('[')}"),
-        ("sidebar", "vim_panes", f"{ctrl('W')} h, {ctrl('W')} l"),
-        ("move", "vim_list_move", "j k"),
-        ("accept", "vim_list_enter", "Enter"),
-        ("copy", "vim_copy_answer", "y"),
-        ("trash", "vim_list_delete", "d"),
-        ("restore", "vim_list_restore", "r"),
-        ("pin", "vim_list_pin", "p"),
-        ("open_directory", "vim_list_show", "o"),
-        ("rename", "vim_list_rename", "rn"),
-        ("move", "vim_list_relocate", "m"),
+        (
+            "shortcuts_vim_move",
+            [
+                ("move", "vim_move", "h j k l, w b e, W B E, 0 ^ $, gg G"),
+                ("count", "vim_count", "3w, 5G, 2dd, y3j"),
+                ("search", "vim_search", "/ ?, n N"),
+                ("scroll", "vim_scroll_line", f"{ctrl('E')}, {ctrl('Y')}"),
+                ("scroll", "vim_scroll_half", f"{ctrl('D')}, {ctrl('U')}"),
+                ("scroll", "vim_scroll_page", f"{ctrl('F')}, {ctrl('B')}"),
+            ],
+        ),
+        (
+            "shortcuts_vim_edit",
+            [
+                ("operator", "vim_operators", "d c y"),
+                ("line", "vim_whole", "dd cc yy, x, D C"),
+                ("paste", "vim_paste", "p P, J"),
+                ("operator", "vim_replace", "r, 3rx"),
+                ("operator", "vim_switch_case", "~, 3~"),
+                ("undo", "vim_undo", f"u, {ctrl('R')}"),
+            ],
+        ),
+        (
+            "shortcuts_vim_modes",
+            [
+                ("type", "vim_insert", "i a I A o O"),
+                ("delete_back", "vim_insert_delete_word", ctrl("W")),
+                ("delete_back", "vim_insert_delete_text", ctrl("U")),
+                ("select_all", "vim_select", "v, V"),
+                ("edit_selection", "vim_selection", "d c y x p r ~, o"),
+                ("vim", "vim_normal", f"Esc, {ctrl('[')}"),
+            ],
+        ),
+        (
+            "shortcuts_vim_spelling",
+            [
+                ("search", "vim_hint", "K"),
+                ("spell_add", "vim_spell_next", "]s [s"),
+                ("spell_add", "vim_spell_suggest", "z="),
+                ("spell_add", "vim_spell_add", "zg, zG"),
+            ],
+        ),
+        (
+            "shortcuts_vim_sheets",
+            [
+                ("sheet", "vim_save", ":w, :wq, :q"),
+                ("sheet", "vim_sheet_history", f"{ctrl('O')}, {ctrl('I')}"),
+                ("sidebar", "vim_panes", f"{ctrl('W')} h, {ctrl('W')} l"),
+            ],
+        ),
+        (
+            "shortcuts_vim_lists",
+            [
+                ("move", "vim_list_move", "j k"),
+                ("accept", "vim_list_enter", "Enter"),
+                ("copy", "vim_copy_answer", "y"),
+                ("trash", "vim_list_delete", "d"),
+                ("restore", "vim_list_restore", "r"),
+                ("pin", "vim_list_pin", "p"),
+                ("open_directory", "vim_list_show", "o"),
+                ("rename", "vim_list_rename", "rn"),
+                ("move", "vim_list_relocate", "m"),
+            ],
+        ),
     ]

@@ -533,14 +533,26 @@ def test_turning_it_off_gives_the_plain_editor_back(vim, start) -> None:
 
 
 def test_shortcuts_window_lists_vim_keys_only_when_on(vim) -> None:
-    rows = dict(ShortcutsDialog(vim.menuBar(), vim.t, vim, vim=True).rows())
-    assert rows["Vim mode"] == ""  # the section heading
+    rows = ShortcutsDialog(vim.menuBar(), vim.t, vim, vim=True).rows()
+    headings = [text for text, keys in rows if not keys]
+    assert headings[0] == "General keys"
+    assert headings[headings.index("Vim keys") :] == [
+        "Vim keys",
+        "Moving",
+        "Editing",
+        "Insert and Visual modes",
+        "Hints and spelling",
+        "Sheets and panes",
+        "Sheet list and answers",
+    ]
+    rows = dict(rows)
     assert rows["Move"].startswith("h j k l")
     assert rows["Back to Normal mode"] == f"Esc, {ctrl('[')}"
     assert rows["Delete the previous word in Insert mode"] == ctrl("W")
     assert rows["Delete back to where typing started in Insert mode"] == ctrl("U")
     rows = dict(ShortcutsDialog(vim.menuBar(), vim.t, vim).rows())
-    assert "Vim mode" not in rows
+    assert "Vim keys" not in rows
+    assert "General keys" not in rows  # no part titles with only one part
 
 
 @pytest.mark.parametrize("language", ["en", "uk"])

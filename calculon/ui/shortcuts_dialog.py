@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import icons
-from .vim import key_rows as vim_keys
+from .vim import key_sections as vim_sections
 
 
 def key_text(seq: QKeySequence | QKeySequence.StandardKey | Qt.Key | str) -> str:
@@ -41,8 +41,11 @@ def menu_shortcuts(bar: QMenuBar) -> list[tuple[str, list[tuple[QAction, str]]]]
     return out
 
 
-def shortcut_sections(bar: QMenuBar, tr, vim: bool) -> list[tuple[str, list[tuple[str, str, str]]]]:
-    """(section title, [(icon name, action, keys)]) for the window; every row has an icon."""
+type Section = tuple[str, list[tuple[str, str, str]]]
+
+
+def shortcut_sections(bar: QMenuBar, tr) -> list[Section]:
+    """(section title, [(icon name, action, keys)]) for the app's own keys, each with an icon."""
     sections = [
         (
             title,
@@ -91,11 +94,19 @@ def shortcut_sections(bar: QMenuBar, tr, vim: bool) -> list[tuple[str, list[tupl
             ],
         ),
     ]
-    if vim:
-        sections.append(
-            (tr("shortcuts_vim"), [(icon, tr(name), keys) for icon, name, keys in vim_keys()])
-        )
     return sections
+
+
+def shortcut_parts(bar: QMenuBar, tr, vim: bool) -> list[tuple[str, list[Section]]]:
+    """(part title, sections) for the general keys, then for vim's keys if vim mode is on."""
+    parts = [(tr("shortcuts_general"), shortcut_sections(bar, tr))]
+    if vim:
+        vim_part = [
+            (tr(title), [(icon, tr(name), keys) for icon, name, keys in rows])
+            for title, rows in vim_sections()
+        ]
+        parts.append((tr("shortcuts_vim"), vim_part))
+    return parts
 
 
 class ShortcutsDialog(QDialog):
@@ -131,19 +142,21 @@ class ShortcutsDialog(QDialog):
 
         bold = QFont(self.tree.font())
         bold.setBold(True)
-        for title, rows in shortcut_sections(bar, tr, vim):
-            head = QTreeWidgetItem([title, ""])
-            head.setFont(0, bold)
-            head.setSizeHint(0, QSize(0, 36))  # a little air above each section
-            head.setTextAlignment(0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
-            self.tree.addTopLevelItem(head)
-            for icon, text, keys in rows:
-                item = QTreeWidgetItem([text, keys])
-                item.setIcon(0, icons.icon(icon))
-                item.setTextAlignment(
-                    1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-                )
-                self.tree.addTopLevelItem(item)
+        large = QFont(bold)
+        large.setPointSizeF(bold.pointSizeF() * 1.25)
+        parts = shortcut_parts(bar, tr, vim)
+        for part, sections in parts:
+            if len(parts) > 1:  # show part titles only when there are two parts
+                self._heading(part, large, 48)
+            for title, rows in sections:
+                self._heading(title, bold, 36)  # taller, to leave space above each section
+                for icon, text, keys in rows:
+                    item = QTreeWidgetItem([text, keys])
+                    item.setIcon(0, icons.icon(icon))
+                    item.setTextAlignment(
+                        1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
+                    self.tree.addTopLevelItem(item)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
@@ -157,6 +170,13 @@ class ShortcutsDialog(QDialog):
         scrollbar = tree.verticalScrollBar().sizeHint().width()
         tree.setMinimumWidth(columns + scrollbar + 2 * tree.frameWidth())
         self.resize(600, 740)
+
+    def _heading(self, text: str, font: QFont, height: int) -> None:
+        head = QTreeWidgetItem([text, ""])
+        head.setFont(0, font)
+        head.setSizeHint(0, QSize(0, height))
+        head.setTextAlignment(0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
+        self.tree.addTopLevelItem(head)
 
     def rows(self) -> list[tuple[str, str]]:
         return [
