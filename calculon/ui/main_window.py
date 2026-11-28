@@ -152,7 +152,7 @@ class MainWindow(QMainWindow):
         self._qt_translator: QTranslator | None = None
         # one document per opened sheet, so undo survives switching sheets
         self._docs: dict[str, _OpenSheet] = {}
-        # the sheet on screen, kept here too since moving it to Trash drops it from _docs
+        # the sheet currently shown in the editor
         self._sheet: _OpenSheet | None = None
         self._positions: dict[str, tuple[int, int]] = {}  # cursor and scroll per sheet
         self._sheet_history: list[str] = []
@@ -1142,7 +1142,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _mark_synced(self, disk_text: str | None) -> None:
-        """Record that the file holds disk_text and the editor shows the current sheet."""
+        """Record the current file and editor text as the saved versions."""
         sheet = self._sheet
         assert sheet is not None, "only a sheet syncs with its file"
         sheet.disk_text = disk_text
