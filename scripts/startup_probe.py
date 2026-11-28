@@ -1,4 +1,4 @@
-"""Accept the temporary sheets folder during the report's first-launch check."""
+"""Accept the temporary sheets directory during the report's first-launch check."""
 
 import os
 

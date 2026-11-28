@@ -20,8 +20,9 @@
   in the changed code.
 - Time startup when a change can affect it. Run the report on a local Linux X11 desktop with
   `xprop` and `xwininfo`. It alternates fresh launches and times when the main window becomes
-  visible. On first launch, it accepts a temporary sheets folder. Use `--suite-only` on a machine
-  without an X11 desktop. Investigate repeatable slowdowns and include the table in your results.
+  visible. On first launch, it accepts a temporary sheets directory. Use `--suite-only` on a
+  machine without an X11 desktop. Investigate repeatable slowdowns and include the table in
+  your results.
 
 ## Test speed
 
