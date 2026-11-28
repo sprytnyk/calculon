@@ -35,6 +35,8 @@ Most sheets that use [Soulver's syntax](https://documentation.soulver.app/) work
 - Write in English or Ukrainian. The app menus and messages are available in both languages.
 - Organise sheets in directories, pin the ones you use often, and restore deleted sheets
   from Trash.
+- Sheets save as you type. If the file on disk and your open sheet have different edits,
+  choose **Reload from disk**, **Save a copy**, or **Overwrite file**.
 - Choose Glacier or Ember, then choose light mode, dark mode or the system setting.
   Glacier is the default.
 - Use Focus Mode in the View menu to hide the sidebar, menu bar and rates date. Press

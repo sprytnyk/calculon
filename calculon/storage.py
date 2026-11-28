@@ -28,8 +28,19 @@ class Node:
     children: list[Node] = field(default_factory=list)
 
 
+def sheet_file_text(text: str) -> str:
+    """Add a BOM when needed to preserve a leading U+FEFF when Qt loads the file."""
+    return "\ufeff" + text if text.startswith("\ufeff") else text
+
+
 class StorageError(OSError):
     pass
+
+
+class SheetChangedError(StorageError):
+    def __init__(self, disk_text: str | None):
+        super().__init__("sheet changed on disk")
+        self.disk_text = disk_text
 
 
 class SheetStore:
@@ -156,20 +167,13 @@ class SheetStore:
     def read(self, rel: str) -> str:
         return self.path(rel).read_text(encoding="utf-8")
 
-    def write(self, rel: str, text: str) -> None:
-        _atomic_write(self.path(rel), text)
-
-    def mtime(self, rel: str) -> float:
-        try:
-            return self.path(rel).stat().st_mtime
-        except OSError:
-            return 0.0
+    def write(self, rel: str, text: str, *, expected_text: str | None = None) -> None:
+        _atomic_write(self.path(rel), sheet_file_text(text), expected_text)
 
     def create_sheet(self, directory: str = "", name: str = "Untitled", text: str = "") -> str:
         base = self.path(directory) if directory else self.root
-        base.mkdir(parents=True, exist_ok=True)
         target = _unique(base, _safe(name), EXT)
-        _atomic_write(target, text)
+        _atomic_write(target, sheet_file_text(text))
         return self.rel(target)
 
     def create_directory(self, parent: str = "", name: str = "New directory") -> str:
@@ -357,13 +361,13 @@ def _unique(directory: Path, stem: str, suffix: str) -> Path:
     stem = stem or "Untitled"
     candidate = directory / f"{stem}{suffix}"
     n = 2
-    while candidate.exists():
+    while os.path.lexists(candidate):  # a broken symlink takes the name too
         candidate = directory / f"{stem} {n}{suffix}"
         n += 1
     return candidate
 
 
-def _atomic_write(path: Path, text: str) -> None:
+def _atomic_write(path: Path, text: str, expected_text: str | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=path.suffix)
     try:
@@ -372,6 +376,13 @@ def _atomic_write(path: Path, text: str) -> None:
         # Windows can briefly deny replacement while another process has a file open.
         for attempt in range(_REPLACE_ATTEMPTS):
             try:
+                if expected_text is not None:
+                    try:
+                        disk_text = path.read_text(encoding="utf-8")
+                    except FileNotFoundError, UnicodeDecodeError:
+                        disk_text = None
+                    if disk_text != expected_text:
+                        raise SheetChangedError(disk_text)
                 os.replace(tmp, path)
                 break
             except PermissionError as exc:

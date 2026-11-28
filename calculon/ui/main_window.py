@@ -4,7 +4,9 @@ import contextlib
 import logging
 import sys
 import threading
+from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum, auto
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -57,7 +59,7 @@ from ..paths import FONTS
 from ..rates import RatesService
 from ..settings import Settings, open_settings, own_words_file, read_bool
 from ..spelling import AUTOMATIC_SPELLING, SpellChecker, Status, probe
-from ..storage import EXT, SheetStore, StorageError
+from ..storage import EXT, SheetChangedError, SheetStore, StorageError, sheet_file_text
 from ..translations import LANGUAGES, tr
 from . import icons
 from . import theme as themes
@@ -82,6 +84,30 @@ rent = €900 in USD
 20% off $80
 total
 """
+
+
+class _SheetSync(Enum):
+    WATCH = auto()
+    SAVE = auto()
+    RELOAD = auto()
+    OVERWRITE = auto()
+
+
+@dataclass(frozen=True)
+class _SheetConflict:
+    disk_text: str | None  # the file text Overwrite replaces, None if unreadable
+
+
+@dataclass
+class _OpenSheet:
+    """A document and the file and editor text recorded at the last save or reload.
+
+    An inactive document must still hold editor_text. Save a copy drops the original's
+    document so reopening it reads the file."""
+
+    doc: QTextDocument
+    disk_text: str | None  # the file's text then, None if it was missing
+    editor_text: str  # the editor's text then
 
 
 class ClickLabel(QLabel):
@@ -121,12 +147,13 @@ class MainWindow(QMainWindow):
         self.font_family = load_fonts()
         self.store, sheets = self._open_store(self.settings.sheets_dir)
         self.current: tuple[str, str] = ("", "")  # (kind, key)
-        self._saved_mtime = 0.0
-        self._saved_text = ""
         self._dirty = False
+        self._sheet_conflict: _SheetConflict | None = None
         self._qt_translator: QTranslator | None = None
         # one document per opened sheet, so undo survives switching sheets
-        self._docs: dict[str, QTextDocument] = {}
+        self._docs: dict[str, _OpenSheet] = {}
+        # the sheet on screen, kept here too since moving it to Trash drops it from _docs
+        self._sheet: _OpenSheet | None = None
         self._positions: dict[str, tuple[int, int]] = {}  # cursor and scroll per sheet
         self._sheet_history: list[str] = []
         self._sheet_history_index = -1
@@ -151,9 +178,15 @@ class MainWindow(QMainWindow):
         self.conflict_text = QLabel()
         self.conflict_text.setWordWrap(True)
         conflict.addWidget(self.conflict_text, 1)
+        self.reload_from_disk_button = QPushButton()
+        self.reload_from_disk_button.clicked.connect(lambda: self._sync_sheet(_SheetSync.RELOAD))
+        conflict.addWidget(self.reload_from_disk_button)
         self.save_copy_button = QPushButton()
         self.save_copy_button.clicked.connect(self._save_conflict_copy)
         conflict.addWidget(self.save_copy_button)
+        self.overwrite_button = QPushButton()
+        self.overwrite_button.clicked.connect(lambda: self._sync_sheet(_SheetSync.OVERWRITE))
+        conflict.addWidget(self.overwrite_button)
         right = QWidget()
         box = QVBoxLayout(right)
         box.setContentsMargins(0, 0, 0, 0)
@@ -560,8 +593,10 @@ class MainWindow(QMainWindow):
         self.editor.set_vim(s.vim_mode)
         self.sidebar.tree.vim_selection = s.vim_mode
         self.sidebar.tree.viewport().update()
-        self.conflict_text.setText(self.t("save_conflict"))
+        self._update_save_conflict_notice()
+        self.reload_from_disk_button.setText(self.t("reload_from_disk"))
         self.save_copy_button.setText(self.t("save_copy"))
+        self.overwrite_button.setText(self.t("overwrite_file"))
         self._engine_changed()
         self._load_qt_translation()
         self.sidebar.tr_ = self.t
@@ -906,13 +941,17 @@ class MainWindow(QMainWindow):
                 ed.verticalScrollBar().value(),
             )
         self.current = (kind, key)
-        doc = self._docs.get(key) if kind == SHEET else None
-        if doc is None:
+        sheet = self._docs.get(key) if kind == SHEET else None
+        if sheet is not None:
+            doc = sheet.doc
+            assert sheet is self._sheet or sheet_text(doc) == sheet.editor_text, key
+            if text != sheet.disk_text:  # changed on disk while another sheet was open
+                self.editor.replace_document_text(doc, text)
+        else:
             doc = self.editor.new_document(text, self)
             if kind == SHEET:
-                self._docs[key] = doc
-        elif sheet_text(doc) != text:
-            doc.setPlainText(text)  # changed on disk while another sheet was open
+                sheet = self._docs[key] = _OpenSheet(doc, text, sheet_text(doc))
+        self._sheet = sheet
         loose, self._loose_doc = self._loose_doc, (None if kind == SHEET else doc)
         self.editor.blockSignals(True)
         self.editor.show_document(doc)
@@ -930,7 +969,7 @@ class MainWindow(QMainWindow):
         self.editor.vim_reset()
         self.editor._cursor_moved()
         self._dirty = False
-        self.conflict_notice.hide()
+        self._clear_save_conflict()
         self.banner.setText(banner)
         self.banner.setVisible(bool(banner))
         self.sidebar.select(kind, key)
@@ -952,9 +991,8 @@ class MainWindow(QMainWindow):
         if index < 0 or self._sheet_history[index] != rel:
             self._sheet_history[index + 1 :] = [rel]
             self._sheet_history_index = index + 1
-        self._saved_text = text
-        self._saved_mtime = self.store.mtime(rel)
-        self.file_watcher.addPath(str(self.store.path(rel)))
+        self._mark_synced(text)
+        self._watch_sheet_file(rel)
         if self.settings.last_sheet != rel:
             self.settings.last_sheet = rel
             self.settings.save()
@@ -1015,32 +1053,132 @@ class MainWindow(QMainWindow):
 
     def save_current(self) -> bool:
         self._save_timer.stop()
-        kind, rel = self.current
-        if kind != SHEET or not self._dirty:
+        return self._sync_sheet(_SheetSync.SAVE)
+
+    def _sync_sheet(self, action: _SheetSync) -> bool:
+        """Sync the open sheet with its file. Return True when the sheet can be closed.
+
+        Edited means the editor differs from its last saved editor text. Changed means the
+        file differs from its last saved file text.
+
+        If the file already holds exactly what saving would write, record it as synced and
+        keep the editor's undo history. The table covers the other cases.
+
+        | Edited | File    | Action                                                       |
+        |--------|---------|--------------------------------------------------------------|
+        | no     | same    | nothing                                                      |
+        | yes    | same    | SAVE writes, checking the file again first. WATCH leaves the |
+        |        |         | edits for autosave.                                          |
+        | no     | changed | reload                                                       |
+        | yes    | changed | the conflict bar                                             |
+        | no     | missing | nothing                                                      |
+        | yes    | missing | the conflict bar with only Save a copy                       |
+
+        The same text in another form, such as with a BOM, can raise a conflict. RELOAD
+        clears undo when it replaces the editor text. OVERWRITE checks the file against the
+        version offered in the conflict bar.
+        """
+        sheet = self._sheet
+        if sheet is None:
             return True
-        text = sheet_text(self.editor.document())
+        rel = self.current[1]
+        text = sheet_text(sheet.doc)
+        edited = text != sheet.editor_text
+        self._dirty = edited
         try:
-            try:
-                on_disk = self.store.read(rel)
-            except FileNotFoundError, UnicodeDecodeError:
-                on_disk = None
-            if on_disk not in (self._saved_text, text):
-                self.conflict_notice.show()
+            disk_text = self.store.read(rel)
+        except FileNotFoundError, UnicodeDecodeError:
+            disk_text = None
+        except OSError as exc:
+            if edited and action is not _SheetSync.WATCH:
+                self.show_message(str(exc), 5000)
+            return not edited
+        self._watch_sheet_file(rel)
+        changed_on_disk = disk_text != sheet.disk_text
+
+        # Nothing to save or reload when the file already holds the editor's text, or
+        # when nothing was typed and the file is unchanged or gone.
+        if disk_text == sheet_file_text(text) or (
+            not edited and (disk_text is None or not changed_on_disk)
+        ):
+            self._mark_synced(disk_text)
+            return True
+        if action is _SheetSync.OVERWRITE:
+            conflict = self._sheet_conflict
+            if conflict is not None and conflict.disk_text is not None:
+                if disk_text == conflict.disk_text:
+                    return self._write_sheet(rel, text, conflict.disk_text)
+                self._refresh_save_conflict(disk_text)
+            return False
+        if disk_text is not None and (not edited or action is _SheetSync.RELOAD):
+            self._reload_sheet(rel, disk_text)
+            return True
+        if disk_text is None or changed_on_disk:
+            self._show_save_conflict(disk_text)
+            return False
+
+        was_conflicted = self._sheet_conflict is not None
+        self._clear_save_conflict()
+        if action is _SheetSync.SAVE:
+            return self._write_sheet(rel, text, disk_text)
+        if was_conflicted:
+            self._save_timer.start()
+        return False
+
+    def _write_sheet(self, rel: str, text: str, expected_text: str) -> bool:
+        file_text = sheet_file_text(text)
+        try:
+            self.store.write(rel, text, expected_text=expected_text)
+        except SheetChangedError as exc:
+            if exc.disk_text != file_text:
+                self._refresh_save_conflict(exc.disk_text)
                 return False
-            if on_disk != text:
-                self.store.write(rel, text)
         except OSError as exc:
             log.exception("could not save sheet %s", rel)
             self.show_message(str(exc), 5000)
-        else:
-            self._saved_text = text
-            self._saved_mtime = self.store.mtime(rel)
-            self._dirty = False
-            self.conflict_notice.hide()
-        path = str(self.store.path(rel))
-        if path not in self.file_watcher.files():
-            self.file_watcher.addPath(path)
-        return not self._dirty
+            return False
+        self._mark_synced(file_text)
+        self._watch_sheet_file(rel)
+        return True
+
+    def _mark_synced(self, disk_text: str | None) -> None:
+        """Record that the file holds disk_text and the editor shows the current sheet."""
+        sheet = self._sheet
+        assert sheet is not None, "only a sheet syncs with its file"
+        sheet.disk_text = disk_text
+        sheet.editor_text = sheet_text(sheet.doc)
+        self._save_timer.stop()
+        self._dirty = False
+        self._clear_save_conflict()
+
+    def _watch_sheet_file(self, rel: str) -> None:
+        path = self.store.path(rel)
+        if str(path) not in self.file_watcher.files() and path.is_file():
+            self.file_watcher.addPath(str(path))
+
+    def _clear_save_conflict(self) -> None:
+        self._sheet_conflict = None
+        self.conflict_notice.hide()
+
+    def _update_save_conflict_notice(self) -> None:
+        conflict = self._sheet_conflict
+        readable = conflict is not None and conflict.disk_text is not None
+        self.conflict_text.setText(self.t("save_conflict" if readable else "save_copy_only"))
+        self.reload_from_disk_button.setVisible(readable)
+        self.overwrite_button.setVisible(readable)
+
+    def _show_save_conflict(self, disk_text: str | None, *, refresh: bool = False) -> None:
+        previous = self._sheet_conflict
+        # Keep the disk version offered for overwrite until the user confirms it.
+        if previous is None or refresh or (previous.disk_text is None) != (disk_text is None):
+            self._sheet_conflict = _SheetConflict(disk_text)
+        self._save_timer.stop()
+        self._update_save_conflict_notice()
+        self.conflict_notice.show()
+
+    def _refresh_save_conflict(self, disk_text: str | None) -> None:
+        self._show_save_conflict(disk_text, refresh=True)
+        self.show_message(self.t("save_conflict_changed_again"), 5000)
 
     def _save_conflict_copy(self) -> None:
         kind, rel = self.current
@@ -1055,33 +1193,27 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, self.t("save_copy"), str(exc))
             return
         self._save_timer.stop()
-        self._open_saved_sheet(copy, text, focus=True)
+        # the edits now belong to the copy, so the original opens from its file next time
+        self._forget_documents(lambda key: key == rel)
+        self._open_saved_sheet(copy, sheet_file_text(text), focus=True)
 
     def _file_changed(self, path: str) -> None:
         kind, rel = self.current
-        if kind != SHEET or str(self.store.path(rel)) != path:
-            return
-        mtime = self.store.mtime(rel)
-        if mtime == self._saved_mtime or self._dirty:
-            return
-        if not self.store.path(rel).exists():
-            return  # moved or deleted; the sidebar refresh handles it
-        try:
-            text = self.store.read(rel)
-        except OSError, UnicodeDecodeError:
-            return
-        if text != sheet_text(self.editor.document()):
-            cursor = self.editor.textCursor().position()
-            self.editor.setPlainText(text)
-            c = self.editor.textCursor()
-            c.setPosition(min(cursor, len(text)))
-            self.editor.setTextCursor(c)
-            self._dirty = False
-            self.show_message(self.t("external_change", name=self.store.display_name(rel)), 4000)
-        self._saved_text = text
-        self._saved_mtime = mtime
-        if path not in self.file_watcher.files():
-            self.file_watcher.addPath(path)
+        if kind == SHEET and str(self.store.path(rel)) == path:
+            self._sync_sheet(_SheetSync.WATCH)
+
+    def _reload_sheet(self, rel: str, text: str) -> None:
+        editor = self.editor
+        document = editor.document()
+        position = editor.textCursor().position()
+        scroll = editor.verticalScrollBar().value()
+        editor.replace_document_text(document, text)
+        cursor = editor.textCursor()
+        cursor.setPosition(min(position, document.characterCount() - 1))
+        editor.setTextCursor(cursor)
+        editor.verticalScrollBar().setValue(scroll)
+        self._mark_synced(text)
+        self.show_message(self.t("external_change", name=self.store.display_name(rel)), 4000)
 
     def _sidebar_changed(self) -> None:
         kind, key = self.current
@@ -1250,14 +1382,18 @@ class MainWindow(QMainWindow):
         self.sidebar.rebuild()
 
     def _forget_documents(self, which) -> None:
-        """Drop kept documents (and their undo) for sheets that moved away."""
+        """Drop kept documents (and their undo), so those sheets open from their files."""
         for key in [k for k in self._docs if which(k)]:
-            doc = self._docs.pop(key)
+            sheet = self._docs.pop(key)
             self._positions.pop(key, None)
-            if doc is self.editor.document():
-                self._loose_doc = doc  # still on screen; goes when the next sheet opens
+            if sheet is self._sheet:
+                self._sheet = None  # nothing to sync with now
+            if sheet.doc is self.editor.document():
+                # still on screen until the next view opens, which may fail to read
+                self._loose_doc = sheet.doc
+                self.editor.setReadOnly(True)
             else:
-                doc.deleteLater()
+                sheet.doc.deleteLater()
 
     def show_in_directory(self, rel: str) -> None:
         path = self.store.path(rel) if rel else self.store.root

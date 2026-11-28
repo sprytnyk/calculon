@@ -1165,7 +1165,7 @@ def test_settings_keeps_unsaved_sheet_when_save_fails(
         dialog.sheets_dir.setText(str(destination))
         return SettingsDialog.DialogCode.Accepted
 
-    def fail_save(rel, text):
+    def fail_save(rel, text, *, expected_text):
         raise PermissionError("sheet is locked")
 
     monkeypatch.setattr(SettingsDialog, "exec", accept)
@@ -1472,7 +1472,7 @@ def test_failed_save_keeps_edited_sheet_open(window, monkeypatch, action) -> Non
         "close": window.close,
     }
 
-    def fail_save(rel, text):
+    def fail_save(rel, text, *, expected_text):
         raise PermissionError("sheet is locked")
 
     with monkeypatch.context() as blocked:

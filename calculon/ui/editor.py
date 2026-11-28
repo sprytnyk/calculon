@@ -740,6 +740,12 @@ class SheetEdit(QPlainTextEdit):
         doc.setPlainText(text)
         return doc
 
+    def replace_document_text(self, doc: QTextDocument, text: str) -> None:
+        if doc is self.document():
+            self._completer.popup().hide()
+            self.vim_reset()
+        doc.setPlainText(text)
+
     def show_document(self, doc: QTextDocument) -> None:
         if doc is self.document():
             return

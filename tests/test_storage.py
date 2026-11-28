@@ -70,6 +70,27 @@ def test_create_read_write(tmp_path: Path) -> None:
     assert (tmp_path / "Untitled.txt").read_text() == "2 + 2"
 
 
+def test_create_sheet_skips_a_broken_symlink(tmp_path: Path) -> None:
+    link = tmp_path / "Notes.txt"
+    try:
+        link.symlink_to(tmp_path / "missing")
+    except OSError as exc:
+        pytest.skip(f"symbolic links unavailable: {exc}")
+    store = SheetStore(tmp_path)
+
+    assert store.create_sheet(name="Notes", text="mine") == "Notes 2.txt"
+    assert link.is_symlink()
+
+
+def test_failed_create_sheet_leaves_no_sheet_or_temp_file(tmp_path, monkeypatch) -> None:
+    store = SheetStore(tmp_path)
+    monkeypatch.setattr(storage.os, "replace", Mock(side_effect=OSError(errno.ENOSPC, "disk full")))
+
+    with pytest.raises(OSError, match="disk full"):
+        store.create_sheet(name="Notes", text="mine")
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("winerror", [5, 32, 33])
 def test_write_retries_windows_replace_errors(tmp_path, monkeypatch, winerror) -> None:
     store = SheetStore(tmp_path)
