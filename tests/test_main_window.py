@@ -440,7 +440,7 @@ def test_sheet_reconciliation_reopening_a_sheet_changed_outside_reloads_it(
 UNREADABLE = b"\xff\xfe not utf-8"
 
 
-@pytest.mark.parametrize("how", ["trash", "new sheets folder"])
+@pytest.mark.parametrize("how", ["trash", "new sheets directory"])
 def test_dropping_the_shown_sheet_never_strands_the_window(
     hidden_sheet_window, warnings, monkeypatch, tmp_path, how
 ) -> None:
