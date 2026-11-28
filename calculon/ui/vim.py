@@ -3,6 +3,8 @@
 import sys
 
 from side_vim import Mode
+from side_vim.text import split_clusters, utf16_len
+from side_vim.unicode import char_class
 
 # what vim shows at the bottom left; Normal mode shows nothing
 LABELS = {
@@ -21,12 +23,27 @@ def ctrl(key: str) -> str:
     return f"⌃{key}" if sys.platform == "darwin" else f"Ctrl+{key}"
 
 
+def previous_word_width(text: str) -> int:
+    """How many Qt positions Ctrl+W removes, including trailing blanks."""
+    start = len(text)
+    word_class = 0
+    for cluster in reversed(split_clusters(text)):
+        kind = char_class(cluster)
+        if word_class and kind != word_class:
+            break
+        start -= len(cluster)
+        word_class = kind
+    return utf16_len(text[start:])
+
+
 def key_rows() -> list[tuple[str, str, str]]:
     """(icon, translation key, keys) for the shortcuts window, side-vim's supported keys."""
     return [
         ("move", "vim_move", "h j k l, w b e, W B E, 0 ^ $, gg G"),
         ("count", "vim_count", "3w, 5G, 2dd, y3j"),
         ("type", "vim_insert", "i a I A o O"),
+        ("delete_back", "vim_insert_delete_word", ctrl("W")),
+        ("delete_back", "vim_insert_delete_text", ctrl("U")),
         ("operator", "vim_operators", "d c y"),
         ("line", "vim_whole", "dd cc yy, x, D C"),
         ("paste", "vim_paste", "p P, J"),

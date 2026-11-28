@@ -313,6 +313,66 @@ def test_delete_to_line_edge_only_types_in_insert_mode(vim) -> None:
     assert ed.toPlainText() == TEXT.replace("rent = $900", "", 1)
 
 
+@pytest.mark.parametrize(
+    ("key", "after_second_press"),
+    [(Qt.Key.Key_W, "keep \nnext"), (Qt.Key.Key_U, "\nnext")],
+)
+def test_insert_deletion_stops_once_at_the_start_of_insert(vim, key, after_second_press) -> None:
+    ed = vim.editor
+    ed.setPlainText("keep prefix\nnext")
+    QTest.keyClicks(ed, "A123")
+    QTest.keyClick(ed, key, VIM_CTRL)
+    assert ed.toPlainText() == "keep prefix\nnext"
+    assert ed.vim.mode is Mode.INSERT
+    QTest.keyClick(ed, key, VIM_CTRL)
+    assert ed.toPlainText() == after_second_press
+    esc(ed)
+    QTest.keyClicks(ed, "u")
+    assert ed.toPlainText() == "keep prefix\nnext"
+
+
+def test_ctrl_w_deletes_vim_words_in_insert_mode(vim) -> None:
+    ed = vim.editor
+    ed.setPlainText("keep👩‍🔧::  ")
+    QTest.keyClicks(ed, "A")
+    QTest.keyClick(ed, Qt.Key.Key_W, VIM_CTRL)
+    assert ed.toPlainText() == "keep👩‍🔧"
+    QTest.keyClick(ed, Qt.Key.Key_W, VIM_CTRL)
+    assert ed.toPlainText() == "keep"
+
+
+def test_ctrl_w_deletes_the_prefix_when_autocomplete_is_open(vim, app) -> None:
+    ed = vim.editor
+    QTest.keyClicks(ed, "Gore")
+    pump(app)
+    popup = ed._completer.popup()
+    assert popup.isVisible()
+    QTest.keyClick(popup, Qt.Key.Key_W, VIM_CTRL)
+    assert not popup.isVisible()
+    assert ed.toPlainText() == TEXT + "\n"
+
+
+def test_ctrl_u_stops_where_typing_resumed_after_cursor_movement(vim) -> None:
+    ed = vim.editor
+    ed.setPlainText("left right")
+    QTest.keyClicks(ed, "AX")
+    QTest.keyClick(ed, Qt.Key.Key_Left)
+    QTest.keyClick(ed, Qt.Key.Key_Left)
+    QTest.keyClicks(ed, "123")
+    assert ed.toPlainText() == "left righ123tX"
+    QTest.keyClick(ed, Qt.Key.Key_U, VIM_CTRL)
+    assert ed.toPlainText() == "left rightX"
+
+
+@pytest.mark.parametrize("key", [Qt.Key.Key_W, Qt.Key.Key_U])
+def test_insert_deletion_at_the_start_of_a_line_joins_lines(vim, key) -> None:
+    ed = vim.editor
+    ed.setPlainText("above\nbelow")
+    QTest.keyClicks(ed, "j0i")
+    QTest.keyClick(ed, key, VIM_CTRL)
+    assert ed.toPlainText() == "abovebelow"
+
+
 def test_every_sheet_opens_in_normal_mode(vim) -> None:
     ed = vim.editor
     QTest.keyClicks(ed, "i")
@@ -377,6 +437,8 @@ def test_shortcuts_window_lists_vim_keys_only_when_on(vim) -> None:
     assert rows["Vim mode"] == ""  # the section heading
     assert rows["Move"].startswith("h j k l")
     assert rows["Back to Normal mode"] == f"Esc, {ctrl('[')}"
+    assert rows["Delete the previous word in Insert mode"] == ctrl("W")
+    assert rows["Delete back to where typing started in Insert mode"] == ctrl("U")
     rows = dict(ShortcutsDialog(vim.menuBar(), vim.t, vim).rows())
     assert "Vim mode" not in rows
 

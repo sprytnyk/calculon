@@ -670,6 +670,8 @@ class SheetEdit(QPlainTextEdit):
         self._last_text: str | None = None
         self.vim = None  # side-vim's VimMode, made the first time vim mode is turned on
         self._vim_pending = ""
+        self._vim_insert_start: QTextCursor | None = None
+        self._vim_last_cursor: QTextCursor | None = None
         self._cursor_hint: tuple[int, str] | None = None
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.setVerticalScrollBar(SheetScrollBar(self))
@@ -795,14 +797,16 @@ class SheetEdit(QPlainTextEdit):
             self.vim.search_hook = self.vim_search.emit
             self.vim.window_hook = self.vim_window.emit
             self.vim.spell_hook = self._vim_spell
-            self.vim.mode_changed.connect(lambda mode: self.vim_mode_changed.emit(vim.label(mode)))
-            self.vim.mode_changed.connect(self._update_typing)
+            self.vim.mode_changed.connect(self._vim_mode_changed)
             self.vim.pending_changed.connect(self.vim_pending_changed)
             self.vim.pending_changed.connect(self._remember_vim_pending)
             self.installEventFilter(self)
+            self._completer.popup().installEventFilter(self)
             self.results.installEventFilter(self)
         if self.vim.enabled != on:
             self.vim.set_enabled(on)
+            if not on:
+                self._clear_vim_insert_start()
         if not on and self.results.hasFocus():
             self.setFocus()  # only vim mode's keys work in the answers
         # set_enabled(False) leaves vim's mode as it was, so the label goes here
@@ -813,26 +817,57 @@ class SheetEdit(QPlainTextEdit):
         if watched is self.results and event_type == QEvent.Type.ToolTip and self.results.toolTip():
             self._cursor_hint = None
         if (
-            watched is self
-            and event_type in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+            event_type in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+            and (watched is self or watched is self._completer.popup())
             and self.vim_on()
-            and self.vim.mode is Mode.NORMAL
-            and not self._vim_pending
             and isinstance(event, QKeyEvent)
         ):
             key = key_token(event)
             if key:
                 key = map_layout(key, self.vim.layout_map)
-            if key in ("<C-o>", "<C-i>"):
+            if self.vim.mode is Mode.INSERT and key in ("<C-u>", "<C-w>"):
                 event.accept()
                 if event_type == QEvent.Type.KeyPress:
-                    self.vim_sheet_history.emit(key == "<C-i>")
+                    self._delete_vim_insert(word=key == "<C-w>")
                 return True
-            if event_type == QEvent.Type.KeyPress and event.text() == "K":
-                self._toggle_cursor_hint()
-                self._update_typing()
-                return True
+            if watched is self and self.vim.mode is Mode.NORMAL and not self._vim_pending:
+                if key in ("<C-o>", "<C-i>"):
+                    event.accept()
+                    if event_type == QEvent.Type.KeyPress:
+                        self.vim_sheet_history.emit(key == "<C-i>")
+                    return True
+                if event_type == QEvent.Type.KeyPress and event.text() == "K":
+                    self._toggle_cursor_hint()
+                    self._update_typing()
+                    return True
         return super().eventFilter(watched, event)
+
+    def _vim_mode_changed(self, mode: Mode) -> None:
+        self._clear_vim_insert_start()
+        if mode is Mode.INSERT:
+            self._track_vim_insert_start()
+        self.vim_mode_changed.emit(vim.label(mode))
+        self._update_typing()
+
+    def _clear_vim_insert_start(self) -> None:
+        self._vim_insert_start = None
+        self._vim_last_cursor = None
+
+    def _track_vim_insert_start(self) -> None:
+        cursor = self.textCursor()
+        last = self._vim_last_cursor
+        # A text edit moves both the editor's cursor and the saved copy. Navigation moves
+        # only the editor's cursor.
+        if (
+            last is None
+            or cursor.document() != last.document()
+            or cursor.position() != last.position()
+        ):
+            start = QTextCursor(cursor)
+            start.clearSelection()
+            start.setKeepPositionOnInsert(True)
+            self._vim_insert_start = start
+        self._vim_last_cursor = cursor
 
     def _remember_vim_pending(self, text: str) -> None:
         self._vim_pending = text
@@ -1035,6 +1070,8 @@ class SheetEdit(QPlainTextEdit):
             self._rehighlight_blocks(old[0], new[0])
 
     def _cursor_moved(self) -> None:
+        if self.vim_on() and self.vim.mode is Mode.INSERT:
+            self._track_vim_insert_start()
         if self._cursor_hint is not None and self.textCursor().position() != self._cursor_hint[0]:
             self._dismiss_cursor_hint()
         self._update_typing()
@@ -1418,6 +1455,31 @@ class SheetEdit(QPlainTextEdit):
                 QToolTip.hideText()
             return True
         return super().viewportEvent(event)
+
+    def _delete_vim_insert(self, *, word: bool) -> None:
+        self._completer.popup().hide()
+        if self.isReadOnly():
+            return
+        cursor = self.textCursor()
+        if cursor.hasSelection() or cursor.atBlockStart():
+            self.delete_to_line_edge(forward=False)
+            return
+
+        position = cursor.position()
+        start = cursor.block().position()
+        if word:
+            cursor.setPosition(start, QTextCursor.MoveMode.KeepAnchor)
+            start = position - vim.previous_word_width(cursor.selectedText())
+            cursor.setPosition(position)
+        # The first press stops where Insert mode started. The next press deletes the older
+        # text too, as Vim does with 'backspace=start'.
+        if self._vim_insert_start is not None:
+            insert_start = self._vim_insert_start.position()
+            if start < insert_start < position:
+                start = insert_start
+        cursor.setPosition(start, QTextCursor.MoveMode.KeepAnchor)
+        cursor.removeSelectedText()
+        self.setTextCursor(cursor)
 
     def delete_to_line_edge(self, forward: bool) -> None:
         """Delete from the cursor to the start (or end) of the line, as one undo step.

@@ -70,6 +70,8 @@ T = {
     "vim_move": "Move",
     "vim_count": "Repeat with a count",
     "vim_insert": "Start typing in Insert mode",
+    "vim_insert_delete_word": "Delete the previous word in Insert mode",
+    "vim_insert_delete_text": "Delete back to where typing started in Insert mode",
     "vim_operators": "Delete, change, copy, then a motion",
     "vim_whole": "Whole line, one character, to the line end",
     "vim_paste": "Paste, join lines",
