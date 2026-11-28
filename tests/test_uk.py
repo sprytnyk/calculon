@@ -21,7 +21,7 @@ def test_time_in_another_city() -> None:
     now = NOW.replace(tzinfo=ZoneInfo("Europe/Kyiv"))
     config = replace(UK_CONFIG, now=lambda: now)
     result = evaluate_sheet("15:00 у Лондоні", RATES, config, UK)
-    assert result.lines[-1].text == "13:00 Лондон"  # Kyiv is 2 hours ahead in November
+    assert result.lines[-1].text == "13:00:00 Лондон"  # Kyiv is 2 hours ahead in November
 
 
 @pytest.mark.parametrize(
@@ -128,8 +128,8 @@ def test_ukrainian_timeline() -> None:
     sheet = "@від 2026-11-11 15:00\nЛондон: 2 ночі\n@до 2026-11-14 15:00\n@до 2026-11-12"
     res = evaluate_sheet(sheet, RATES, UK_CONFIG, UK)
     assert [(line.text, line.error) for line in res.lines] == [
-        ("11 листопада, 15:00", ""),
-        ("13 листопада, 12:00", ""),
+        ("11 листопада, 15:00:00", ""),
+        ("13 листопада, 12:00:00", ""),
         ("залишилось: 1 день 3 години", ""),
         ("", "no @від above"),
     ]

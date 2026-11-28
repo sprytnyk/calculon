@@ -178,6 +178,6 @@ def format_date(d: DateVal, opts: FormatOptions) -> str:
 
 def format_time(dt: datetime, time_24h: bool) -> str:
     if time_24h:
-        return f"{dt:%H:%M}"
+        return f"{dt:%H:%M:%S}"
     hour = dt.hour % 12 or 12
-    return f"{hour}:{dt:%M}{'am' if dt.hour < 12 else 'pm'}"
+    return f"{hour}:{dt:%M:%S}{'am' if dt.hour < 12 else 'pm'}"

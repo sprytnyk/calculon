@@ -631,7 +631,7 @@ $1000,1
         ("Feb 28 + 1 month", "28 March"),
         ("January 31 2020 + 1 month", "29 February 2020"),
         ("7:45am - 4:20pm", "8 hours 35 min"),
-        ("9:00 + 90 minutes", "10:30"),
+        ("9:00 + 90 minutes", "10:30:00"),
         # a night is one day
         ("2 nights", "2 nights"),
         ("2 nights in hours", "48 hours"),
@@ -646,21 +646,21 @@ $1000,1
         ("March 5 10:00 to 12:30", "2 hours 30 min"),
         ("10 June + 2 nights", "12 June"),
         # nights with a time end at 12:00 check-out; before 06:00 is still the night before
-        ("2026-11-11 14:00 + 2 nights", "13 November, 12:00"),
-        ("2026-11-11 23:30 + 1 night", "12 November, 12:00"),
-        ("2026-11-12 01:00 + 1 night", "12 November, 12:00"),
-        ("2026-11-11 14:00 + 1 night 2 hours", "12 November, 14:00"),
-        ("2026-11-11 14:00 + 2 days", "13 November, 14:00"),
+        ("2026-11-11 14:00 + 2 nights", "13 November, 12:00:00"),
+        ("2026-11-11 23:30 + 1 night", "12 November, 12:00:00"),
+        ("2026-11-12 01:00 + 1 night", "12 November, 12:00:00"),
+        ("2026-11-11 14:00 + 1 night 2 hours", "12 November, 14:00:00"),
+        ("2026-11-11 14:00 + 2 days", "13 November, 14:00:00"),
         # a date followed by a time
-        ("2026-11-11 15:00", "11 November, 15:00"),
-        ("2026-11-11 at 15:00 + 1 day", "12 November, 15:00"),
-        ("Nov 11, 2026 3pm + 26 hours", "12 November, 17:00"),
-        ("11 Nov 2026 15:00", "11 November, 15:00"),
-        ("12 November, 17:00", "12 November, 17:00"),  # an answer pasted back
-        ("Nov 11, 2026, 3pm", "11 November, 15:00"),
-        ("Nov 2026 15:00", "1 November, 15:00"),
-        ("12 June 2027 @ 9:00", "12 June 2027, 09:00"),
-        ("tomorrow 9am", "11 November, 09:00"),
+        ("2026-11-11 15:00", "11 November, 15:00:00"),
+        ("2026-11-11 at 15:00 + 1 day", "12 November, 15:00:00"),
+        ("Nov 11, 2026 3pm + 26 hours", "12 November, 17:00:00"),
+        ("11 Nov 2026 15:00", "11 November, 15:00:00"),
+        ("12 November, 17:00", "12 November, 17:00:00"),  # an answer pasted back
+        ("Nov 11, 2026, 3pm", "11 November, 15:00:00"),
+        ("Nov 2026 15:00", "1 November, 15:00:00"),
+        ("12 June 2027 @ 9:00", "12 June 2027, 09:00:00"),
+        ("tomorrow 9am", "11 November, 09:00:00"),
         ("2026-11-13 15:00 - 2026-11-12 15:00", "1 day"),
         ("2026-11-11 15:00 to 2026-11-12 17:30", "1 day 2 hours 30 min"),
         ("next friday", "13 November"),
@@ -957,6 +957,13 @@ def test_decimal_settings() -> None:
     assert one("$10/3", money_decimals=3) == "$3.333"
 
 
+@pytest.mark.parametrize("clock_24h, expected", [(True, "18:30:07"), (False, "6:30:07pm")])
+def test_current_time_shows_seconds(clock_24h: bool, expected: str) -> None:
+    config = replace(CONFIG, now=lambda: NOW.replace(second=7))
+    result = evaluate_sheet("time", RATES, config, FormatOptions(time_24h=clock_24h))
+    assert result.lines[0].text == expected
+
+
 def test_timeline() -> None:
     sheet = """@from 2026-11-11 at 15:00
 London: 1 night
@@ -968,15 +975,15 @@ stay = 2 nights
 Time zone shift: -1 hour
 @to"""
     assert calc(sheet) == [
-        "11 November, 15:00",
-        "12 November, 12:00",
-        "12 November, 14:00",
+        "11 November, 15:00:00",
+        "12 November, 12:00:00",
+        "12 November, 14:00:00",
         "$200.00",
         "6 hours",
         "2 nights",
         "",
-        "12 November, 13:00",
-        "12 November, 13:00",
+        "12 November, 13:00:00",
+        "12 November, 13:00:00",
     ]
 
 
@@ -986,7 +993,7 @@ def test_timeline_hotel_nights() -> None:
     assert one(sheet.replace("nights", "days")) == "2 hours over"
     # @from without a time: 02:00 after a walk isn't a late arrival
     walk = "@from 2026-11-11\nWalk: 2 hours\nHotel: 1 night"
-    assert one(walk) == "12 November, 12:00"
+    assert one(walk) == "12 November, 12:00:00"
     # @to without a time compares whole days
     nye = "@from 2026-12-30 at 15:00\nNYE: 2 nights\n@to 2027-01-01"
     assert one(nye) == "0 days left"
@@ -994,7 +1001,7 @@ def test_timeline_hotel_nights() -> None:
     assert one(nye.replace("2 nights", "1 night")) == "1 day left"
     # a label ending in a digit is still a label, so it moves the timeline
     two = "@from 2028-02-28 at 15:00\nHotel: 1 night\nHotel 2: 1 night\n@to 2028-03-01 12:00"
-    assert calc(two)[2:] == ["1 March 2028, 12:00", "0 hours left"]
+    assert calc(two)[2:] == ["1 March 2028, 12:00:00", "0 hours left"]
 
 
 def test_timeline_boundary() -> None:
@@ -1013,7 +1020,7 @@ def test_timeline_boundary() -> None:
     assert res.lines[-1].hints == [(0, 3, "lasts 1 day")]
     # an answer pasted back into a sheet gives the same answer
     assert one("1 day left") == "1 day"
-    assert one("12 November, 15:00") == "12 November, 15:00"
+    assert one("12 November, 15:00") == "12 November, 15:00:00"
     res = evaluate_sheet(
         start + "@to 2026-11-12 12:00\nprev in hours", RATES, CONFIG, FormatOptions()
     )
@@ -1024,8 +1031,8 @@ def test_timeline_edges() -> None:
     # a date alone starts at midnight; months and leap days come from date maths
     assert calc("@from 2028-02-28\nLeap: 1 day 2 hours\nNext: 1 month") == [
         "28 February 2028",
-        "29 February 2028, 02:00",
-        "29 March 2028, 02:00",
+        "29 February 2028, 02:00:00",
+        "29 March 2028, 02:00:00",
     ]
     # a bad @from shows the error; lines below just show durations
     res = evaluate_sheet("@from soon\nRome: 2 days\n@to", RATES, CONFIG, FormatOptions())
@@ -1307,8 +1314,8 @@ def test_variables_carry_their_values_for_hover() -> None:
         ("5 percent", "5%"),
         ("2 ^ 3 ^ 2", "512"),
         ("midpoint between 2 and 4", "3"),
-        ("now", "10 November, 18:30"),
-        ("3pm London", "15:00 London"),
+        ("now", "10 November, 18:30:00"),
+        ("3pm London", "15:00:00 London"),
         ("5 in m", "5 m"),
         ("$5 in EUR at 2", "€10.00"),
         ("5 m to 500 cm is what %", "0%"),

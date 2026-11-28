@@ -862,10 +862,10 @@ def test_default_formats_are_independent_of_ui_language(window, app) -> None:
     pump(app)
     assert window.editor.result_text(0) == "1,244.5"
     assert window.editor.result_text(1) == "5,000 г"
-    assert window.editor.result_text(2) == "15:45"
+    assert window.editor.result_text(2) == "15:45:00"
     window.set_language("en")
     assert window.editor.result_text(0) == "1,244.5"
-    assert window.editor.result_text(2) == "15:45"
+    assert window.editor.result_text(2) == "15:45:00"
 
 
 def test_line_numbers_toggle(window, app) -> None:
@@ -1456,7 +1456,7 @@ def test_legacy_date_order_uses_24_hour_default(window_settings, open_window, mo
     restored = open_window()
     restored.open_sheet(restored.store.create_sheet("", "Time", "15:45"))
     assert restored.settings.time_format == "24h"
-    assert restored.editor.result_text(0) == "15:45"
+    assert restored.editor.result_text(0) == "15:45:00"
 
     def accept(dialog):
         dialog.time_format.setCurrentIndex(dialog.time_format.findData("12h"))
@@ -1464,9 +1464,9 @@ def test_legacy_date_order_uses_24_hour_default(window_settings, open_window, mo
 
     monkeypatch.setattr(SettingsDialog, "exec", accept)
     restored.open_settings()
-    assert restored.editor.result_text(0) == "3:45pm"
+    assert restored.editor.result_text(0) == "3:45:00pm"
     assert Settings.load().time_format == "12h"
-    assert open_window().editor.result_text(0) == "3:45pm"
+    assert open_window().editor.result_text(0) == "3:45:00pm"
 
 
 @pytest.mark.parametrize(
