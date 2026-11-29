@@ -170,6 +170,7 @@ T = {
     "settings_title": "Settings",
     "cancel": "Cancel",
     "save": "Save",
+    "saved": "Saved",
     "vim_mode": "Vim mode",
     "hint_vim_mode": (
         "Use Normal, Insert and Visual modes. Open Keyboard Shortcuts in the Help menu."

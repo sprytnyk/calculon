@@ -314,6 +314,39 @@ def test_save_shortcut_saves_before_autosave(window, mode) -> None:
     QTest.keySequence(window.editor, QKeySequence.StandardKey.Save)
     assert window.store.read(window.current[1]) == "manual save"
     assert not window._save_timer.isActive()
+    assert window.message_label.isVisible()
+    assert window.message_label.text() == "Saved"
+
+
+def test_manual_save_feedback_uses_language(window) -> None:
+    window.set_language("uk")
+    window._actions["save"].trigger()
+    assert window.message_label.isVisible()
+    assert window.message_label.text() == "Збережено"
+
+
+def test_manual_save_keeps_external_reload_message(window) -> None:
+    rel = window.current[1]
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    window.store.write(rel, "external edit")
+    window.editor.setFocus()
+    QTest.keySequence(window.editor, QKeySequence.StandardKey.Save)
+    assert window.editor.toPlainText() == "external edit"
+    assert window.message_label.text() == window.t("external_change", name="Sheet")
+
+
+@pytest.mark.parametrize(
+    "error", [FileNotFoundError("sheet missing"), PermissionError("sheet locked")]
+)
+def test_manual_save_reports_unreadable_sheet(window, monkeypatch, error) -> None:
+    def fail_read(_rel):
+        raise error
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(window.store, "read", fail_read)
+        window._actions["save"].trigger()
+        assert window.message_label.text() == str(error)
 
 
 def test_high_precision_total_updates(window, app) -> None:

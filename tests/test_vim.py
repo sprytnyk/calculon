@@ -109,10 +109,14 @@ def test_write_command_saves_and_autosave_still_works(vim, app) -> None:
     command(vim, ed, "w")
     assert vim.store.read(path) == "first edit"
     assert not vim._save_timer.isActive()
+    assert vim.message_label.isVisible()
+    assert vim.message_label.text() == "Saved"
+    vim._hide_message()
     ed.setPlainText("second edit")
     assert vim._save_timer.isActive()
     vim._save_timer.timeout.emit()
     assert vim.store.read(path) == "second edit"
+    assert not vim.message_label.isVisible()
 
 
 def test_command_line_appears_in_status_bar_without_moving_total(vim, app) -> None:

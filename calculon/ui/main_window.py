@@ -441,7 +441,7 @@ class MainWindow(QMainWindow):
             "Ctrl+Shift+N",
         )
         self._action(m, "open_directory", lambda: self.show_in_directory(""))
-        self._action(m, "save", self.save_current, standard_key.Save)
+        self._action(m, "save", lambda: self.save_current(feedback=True), standard_key.Save)
         m.addSeparator()
         self._action(m, "settings", self.open_settings, "Ctrl+,")
         m.addSeparator()
@@ -1080,14 +1080,16 @@ class MainWindow(QMainWindow):
             self._dirty = True
             self._save_timer.start()
 
-    def save_current(self) -> bool:
+    def save_current(self, *, feedback: bool = False) -> bool:
         self._save_timer.stop()
-        return self._sync_sheet(_SheetSync.SAVE)
+        return self._sync_sheet(_SheetSync.SAVE, feedback=feedback)
 
     def _vim_save(self, args: str, *, close: bool) -> None:
         if args:
             self.show_message(self.t("vim_no_arguments"), 5000)
-        elif self.save_current() and close:
+            return
+        can_close = self.save_current(feedback=not close)
+        if close and can_close:
             self.close()
 
     def _vim_quit(self, args: str) -> None:
@@ -1096,7 +1098,7 @@ class MainWindow(QMainWindow):
         else:
             self.close()
 
-    def _sync_sheet(self, action: _SheetSync) -> bool:
+    def _sync_sheet(self, action: _SheetSync, *, feedback: bool = False) -> bool:
         """Sync the open sheet with its file. Return True when the sheet can be closed.
 
         Edited means the editor differs from its last saved editor text. Changed means the
@@ -1128,10 +1130,12 @@ class MainWindow(QMainWindow):
         self._dirty = edited
         try:
             disk_text = self.store.read(rel)
-        except FileNotFoundError, UnicodeDecodeError:
+        except (FileNotFoundError, UnicodeDecodeError) as exc:
+            if feedback and not edited:
+                self.show_message(str(exc), 5000)
             disk_text = None
         except OSError as exc:
-            if edited and action is not _SheetSync.WATCH:
+            if (edited and action is not _SheetSync.WATCH) or feedback:
                 self.show_message(str(exc), 5000)
             return not edited
         self._watch_sheet_file(rel)
@@ -1143,6 +1147,8 @@ class MainWindow(QMainWindow):
             not edited and (disk_text is None or not changed_on_disk)
         ):
             self._mark_synced(disk_text)
+            if feedback and disk_text is not None:
+                self.show_message(self.t("saved"), 2000)
             return True
         if action is _SheetSync.OVERWRITE:
             conflict = self._sheet_conflict
@@ -1161,7 +1167,10 @@ class MainWindow(QMainWindow):
         was_conflicted = self._sheet_conflict is not None
         self._clear_save_conflict()
         if action is _SheetSync.SAVE:
-            return self._write_sheet(rel, text, disk_text)
+            saved = self._write_sheet(rel, text, disk_text)
+            if saved and feedback:
+                self.show_message(self.t("saved"), 2000)
+            return saved
         if was_conflicted:
             self._save_timer.start()
         return False

@@ -173,6 +173,7 @@ T = {
     "settings_title": "Налаштування",
     "cancel": "Скасувати",
     "save": "Зберегти",
+    "saved": "Збережено",
     "vim_mode": "Режим Vim",
     "hint_vim_mode": (
         'Режими Normal, Insert і Visual. Виберіть "Комбінації клавіш" у меню "Довідка".'
