@@ -41,14 +41,11 @@ Most sheets that use [Soulver's syntax](https://documentation.soulver.app/) work
   **Save a copy**, or **Overwrite file**.
 - Choose Glacier or Ember, then choose light mode, dark mode or the system setting.
   Glacier is the default.
-- Use Focus Mode in the View menu to hide the sidebar, menu bar and rates date. Press
-  <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> or
-  <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> on macOS. The macOS menu bar remains at the
-  top of the screen. The View menu also has Always on Top.
+- Use Focus Mode in the View menu to hide the sidebar, menu bar and rates date.
+  The macOS menu bar remains at the top of the screen. The View menu also has
+  Always on Top.
 - Turn on Vim mode in Settings to use Normal, Insert and Visual modes. Calculon uses
-  [side-vim](https://github.com/sprytnyk/side-vim). In Normal mode, press
-  <kbd>Ctrl</kbd>+<kbd>O</kbd> and <kbd>Ctrl</kbd>+<kbd>I</kbd> to go back and forward
-  through the sheets you opened.
+  [side-vim](https://github.com/sprytnyk/side-vim).
 
 > [!TIP]
 > Open the Help sheet in the sidebar for worked examples. Choose Keyboard Shortcuts in the
