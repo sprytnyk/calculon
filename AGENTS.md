@@ -23,6 +23,8 @@
   visible. On first launch, it accepts a temporary sheets directory. Use `--suite-only` on a
   machine without an X11 desktop. Investigate repeatable slowdowns and include the table in
   your results.
+- Regenerate the unit conversion table with `uv --no-cache run --offline --no-sync python -m
+  scripts.make_unit_data` when Pint or the supported units change.
 
 ## Test speed
 

@@ -7,7 +7,8 @@ from decimal import Decimal
 
 import pytest
 
-from calculon.engine import Config, FormatOptions, RateTable, evaluate_sheet, format_value
+from calculon.engine import Config, FormatOptions, RateTable, evaluate_sheet, format_value, units
+from calculon.engine._unit_data import FACTOR_OVERRIDES, UNIT_DATA
 from calculon.engine.interpreter import Parser
 from calculon.engine.values import DateVal
 
@@ -24,6 +25,29 @@ RATES = RateTable(
 NOW = datetime(2026, 11, 10, 18, 30)
 CONFIG = Config(now=lambda: NOW)
 NUMBER_STYLES = ["comma_dot", "dot_comma", "space_comma", "space_dot"]
+
+
+def test_linear_unit_calculations_do_not_load_pint(monkeypatch) -> None:
+    def unexpected_registry():
+        pytest.fail("A linear unit calculation loaded Pint")
+
+    monkeypatch.setattr(units, "_registry", unexpected_registry)
+    result = evaluate_sheet("10 km in miles\n2 hours in minutes\n8 feet + 6 inches", RATES, CONFIG)
+    assert [line.text for line in result.lines] == ["6.214 mi", "120 min", "8.5 ft"]
+
+
+def test_unit_table_matches_pint() -> None:
+    """Fails when Pint or the units change without python -m scripts.make_unit_data."""
+    registry = units._registry()
+    assert set(UNIT_DATA) == set(units.NAMES.values()) | set(units.SYMBOLS.values())
+    for atom, (dims, scale) in UNIT_DATA.items():
+        name = units._pint(atom)
+        assert dims == tuple(sorted(registry.Unit(name).dimensionality.items())), atom
+        if atom not in units.TEMPERATURES:
+            assert scale == registry.get_root_units(name)[0], atom
+    for (src, dst), exact in FACTOR_OVERRIDES.items():
+        pint = registry.Quantity(1, units._pint(src)).to(units._pint(dst)).magnitude
+        assert exact == f"{pint:.12g}", (src, dst)
 
 
 @pytest.mark.parametrize(

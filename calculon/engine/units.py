@@ -1,13 +1,14 @@
 """Unit table and unit math.
 
-Physical units are converted with pint, but only words from the table below are
-recognised, so ordinary words like "at", "a" or "in" never turn into obscure units.
-Magnitudes stay Decimal; pint only provides conversion factors.
+Only words from the table below are recognised. Simple conversions use data
+generated from Pint. Compound and temperature conversions use Pint directly.
 """
 
 from decimal import Decimal
 from functools import cache
 from typing import TYPE_CHECKING
+
+from ._unit_data import FACTOR_OVERRIDES, UNIT_DATA
 
 if TYPE_CHECKING:
     from pint import UnitRegistry
@@ -427,25 +428,21 @@ def currency_code(units: Units) -> str | None:
 
 
 @cache
-def dimensionality(atom: str) -> str:
+def dimensionality(atom: str) -> tuple[tuple[str, int], ...]:
     if is_currency(atom):
-        return "[currency]"
+        return (("[currency]", 1),)
     if is_custom(atom):
-        return f"[{atom}]"
-    return str(_registry().Unit(_pint(atom)).dimensionality)
+        return ((f"[{atom}]", 1),)
+    if atom in UNIT_DATA:
+        return UNIT_DATA[atom][0]
+    return tuple(sorted(_registry().Unit(_pint(atom)).dimensionality.items()))
 
 
 def dims_of(units: Units) -> dict[str, int]:
     """Combined dimensionality as {base dimension: power}."""
     out: dict[str, int] = {}
     for atom, power in units:
-        if is_currency(atom):
-            out["[currency]"] = out.get("[currency]", 0) + power
-            continue
-        if is_custom(atom):
-            out[f"[{atom}]"] = out.get(f"[{atom}]", 0) + power
-            continue
-        for dim, p in _registry().Unit(_pint(atom)).dimensionality.items():
+        for dim, p in dimensionality(atom):
             out[dim] = out.get(dim, 0) + int(p * power)
     return {k: v for k, v in out.items() if v}
 
@@ -454,14 +451,45 @@ def round_factor(f: float) -> Decimal:
     return Decimal(f"{f:.12g}")
 
 
+def _linear_factor(src: str, dst: str) -> Decimal | None:
+    source, target = UNIT_DATA.get(src), UNIT_DATA.get(dst)
+    if source is None or target is None or source[0] != target[0]:
+        return None
+    src_scale, dst_scale = source[1], target[1]
+    if src_scale is None or dst_scale is None:
+        return None
+    if exact := FACTOR_OVERRIDES.get((src, dst)):
+        return Decimal(exact)
+    return round_factor(src_scale / dst_scale)
+
+
 @cache
 def factor(src: str, dst: str) -> Decimal:
     """How many dst are in one src (both physical, same dimensionality)."""
+    fast = _linear_factor(src, dst)
+    if fast is not None:
+        return fast
     return round_factor(_registry().Quantity(1, _pint(src)).to(_pint(dst)).magnitude)
+
+
+def _single_physical_unit(units: Units) -> str | None:
+    physical = [
+        (atom, power) for atom, power in units if not (is_currency(atom) or is_custom(atom))
+    ]
+    if len(physical) == 1 and physical[0][1] == 1:
+        return physical[0][0]
+    return None
 
 
 def physical_factor(src: Units, dst: Units) -> Decimal:
     """Factor converting the physical part of src into the physical part of dst."""
+    src_atom, dst_atom = _single_physical_unit(src), _single_physical_unit(dst)
+    if (
+        src_atom is not None
+        and dst_atom is not None
+        and (fast := _linear_factor(src_atom, dst_atom)) is not None
+    ):
+        return fast
     a = _pint_expr(src)
     b = _pint_expr(dst)
     if a == b:
