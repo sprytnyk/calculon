@@ -571,7 +571,7 @@ class MainWindow(QMainWindow):
             self.show_shortcuts,
             "Ctrl+Shift+K" if mac else "Shift+F1",
         )
-        self._action(m, "refresh_rates", self.rates.refresh, "Ctrl+R")
+        self._action(m, "refresh_rates", self.rates.refresh, "F5")
         m.addSeparator()
         about = self._action(m, "about", self.about)
         about.setMenuRole(QAction.MenuRole.AboutRole)

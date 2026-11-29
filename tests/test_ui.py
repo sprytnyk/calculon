@@ -1682,7 +1682,7 @@ def test_shortcuts_work_while_a_menu_is_open(window, app) -> None:
     refresh.triggered.connect(lambda: fired.append(1))
     help_menu.popup(window.mapToGlobal(window.rect().center()))
     pump(app)
-    QTest.keyClick(help_menu, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyClick(help_menu, Qt.Key.Key_F5)
     pump(app)
     assert fired == [1]
     assert QApplication.activePopupWidget() is None

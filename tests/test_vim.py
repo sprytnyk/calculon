@@ -618,6 +618,21 @@ def test_turning_it_off_gives_the_plain_editor_back(vim, start) -> None:
     assert ed.toPlainText() == "x" + TEXT
 
 
+def test_refresh_rates_key_works_in_every_pane(vim, app) -> None:
+    # Vim's Ctrl+R is redo, and keys the results pane leaves go up to the editor
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    fired = []
+    vim._actions["refresh_rates"].triggered.connect(lambda: fired.append(1))
+    for pane in (vim.editor, vim.editor.results, vim.sidebar.tree):
+        pane.setFocus()
+        pump(app)
+        assert pane.hasFocus()
+        QTest.keyClick(pane, Qt.Key.Key_F5)
+        pump(app)
+    assert fired == [1, 1, 1]
+
+
 def test_shortcuts_window_lists_vim_keys_only_when_on(vim) -> None:
     rows = ShortcutsDialog(vim.menuBar(), vim.t, vim, vim=True).rows()
     headings = [text for text, keys in rows if not keys]
