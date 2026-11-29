@@ -19,6 +19,7 @@ from PySide6.QtCore import (
     QEvent,
     QPoint,
     QRect,
+    QSignalBlocker,
     QSize,
     Qt,
     QTimer,
@@ -1708,6 +1709,8 @@ def test_editor_shortcuts_follow_focus_while_a_menu_is_open(window, app) -> None
     menu.close()
     assert ed.toPlainText() == "5\nmonthly ="
 
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
     ed.setFocus()
     window.menuBar().setFocus(Qt.FocusReason.MenuBarFocusReason)
     menu.popup(position)
@@ -2016,10 +2019,41 @@ def test_editor_shortcuts_leave_the_sheet_untouched_in_other_panes(window, app, 
     menu.close()
     assert ed.toPlainText() == text
 
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
     ed.setFocus()
     assert all(action.isEnabled() for action in actions)
     QTest.keySequence(ed, QKeySequence("Ctrl+/"))
     assert ed.toPlainText() == "5\n// monthly ="
+
+
+@pytest.mark.parametrize("pane", ["sheet", "sidebar"])
+def test_activation_refreshes_editor_shortcuts_without_focus_changed(
+    open_window, app, pane
+) -> None:
+    window = open_window(show=False)
+    editor = window.editor
+    tree = window.sidebar.tree
+    previous_focus, target = (tree, editor) if pane == "sheet" else (editor, tree)
+    previous_focus.setFocus()
+    window.build_menus()
+    action = window._actions["insert_total"]
+    assert action.isEnabled() == (previous_focus is editor)
+    text = "5\nmonthly ="
+    editor.setPlainText(text)
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+
+    with QSignalBlocker(app):
+        target.setFocus()
+        window.show()
+        window.activateWindow()
+        assert QTest.qWaitForWindowActive(window)
+
+    assert target.hasFocus()
+    assert action.isEnabled() == (target is editor)
+    QTest.keySequence(target, QKeySequence("Ctrl+T"))
+    expected_text = f"{text} total" if target is editor else text
+    assert editor.toPlainText() == expected_text
 
 
 def test_insert_words_follow_the_interface_language(window, app) -> None:

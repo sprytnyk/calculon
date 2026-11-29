@@ -588,6 +588,12 @@ class MainWindow(QMainWindow):
         for action in self.editor.actions():
             action.setEnabled(self._editor_focused)
 
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.WindowActivate:
+            # Focus can move while the window is inactive without emitting focusChanged.
+            self._update_editor_actions()
+        return super().event(event)
+
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
         if obj is self.vim_command_bar:
             if event.type() == QEvent.Type.Show:
