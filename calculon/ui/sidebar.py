@@ -201,6 +201,15 @@ class Sidebar(QWidget):
         if populate:
             self.retranslate()
 
+    def focusNextPrevChild(self, forward: bool) -> bool:  # noqa: N802
+        if forward and self.search.hasFocus() and self.search.text().strip():
+            first = self.tree.topLevelItem(0)
+            if first is not None and first.flags() & Qt.ItemFlag.ItemIsSelectable:
+                self._show_current(first)
+                self.tree.setFocus(Qt.FocusReason.TabFocusReason)
+                return True
+        return super().focusNextPrevChild(forward)
+
     def t(self, key: str, **kw) -> str:
         return self.tr_(key, **kw)
 

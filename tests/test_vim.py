@@ -746,6 +746,30 @@ def test_ctrl_w_h_stays_put_while_the_sidebar_is_hidden(vim, app) -> None:
     assert ed.textCursor().position() == 0
 
 
+def test_tab_selects_the_first_sheet_search_result_for_vim_navigation(vim) -> None:
+    first = vim.store.create_sheet("", "Flight plan", "17")
+    second = vim.store.create_sheet("", "Return flight", "25")
+    vim.sidebar.rebuild()
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    search, tree = vim.sidebar.search, vim.sidebar.tree
+    for opened in (vim.current[1], second):
+        vim.open_sheet(opened, focus=True)
+        QTest.keyClick(vim.editor, Qt.Key.Key_P, APP_CTRL)
+        assert search.hasFocus()
+        QTest.keyClicks(search, "flight")
+        selected_before_tab = tree.topLevelItem(1) if opened == second else None
+        assert tree.currentItem() is selected_before_tab
+        QTest.keyClick(search, Qt.Key.Key_Tab)
+        assert tree.hasFocus()
+        assert tree.currentItem() is tree.topLevelItem(0)
+        assert tree.currentItem().isSelected()
+        QTest.keyClick(tree, Qt.Key.Key_Return)
+        assert vim.current == ("sheet", first)
+        assert vim.editor.hasFocus()
+        search.clear()
+
+
 def test_ctrl_w_is_typing_in_insert_mode(vim, app) -> None:
     ed = vim.editor
     QTest.keyClicks(ed, "i")
