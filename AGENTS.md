@@ -23,6 +23,13 @@
   visible. On first launch, it accepts a temporary sheets directory. Use `--suite-only` on a
   machine without an X11 desktop. Investigate repeatable slowdowns and include the table in
   your results.
+- Use `--packaged-startup` to compare PyInstaller builds. It builds both revisions in temporary
+  directories and times each launch until the first answers appear, for a saved arithmetic
+  sheet, a first launch, and a saved unit conversion. The Qt bindings row times the Qt imports
+  in the entry point. The directory selection, main window and Pint rows are parts of the setup
+  row, not extra time. A debug build also times the native bootloader, embedded Python and each
+  runtime hook on the saved arithmetic sheet. Before timing, the report launches each build once
+  without timing it, so the files are in the disk cache. It uses a temporary rates cache.
 - Regenerate the unit conversion table with `uv --no-cache run --offline --no-sync python -m
   scripts.make_unit_data` when Pint or the supported units change.
 

@@ -190,38 +190,44 @@ def wait_for_window_close(window: str, display: dict[str, str]) -> None:
         time.sleep(0.02)
 
 
+ARITHMETIC_SHEET = "rent = $900\nfood = $300\nrent + food\n"
+
+
+def launch_environment(
+    run: Path, rates_cache: str, display: dict[str, str], sheet: str | None
+) -> tuple[dict[str, str], Path]:
+    env = qt_environment(run)
+    env.update(display, QT_QPA_PLATFORM="xcb")
+    config = run / "config"
+    app_config = config / "sprytnyk.dev" / "Calculon"
+    app_config.mkdir(parents=True)
+    (app_config / "rates-cache.json").write_text(rates_cache, encoding="utf-8")
+    documents = run / "Documents"
+    documents.mkdir()
+    (config / "user-dirs.dirs").write_text(f'XDG_DOCUMENTS_DIR="{documents}"\n', encoding="utf-8")
+    sheets = documents / "Calculon"
+    if sheet is None:
+        env["CALCULON_BENCHMARK_SHEETS"] = str(sheets)
+    else:
+        sheets.mkdir()
+        (sheets / "Budget.txt").write_text(sheet, encoding="utf-8")
+        (app_config / "settings.ini").write_text(
+            f"[General]\nsheets_dir={sheets}\nlast_sheet=Budget.txt\n", encoding="utf-8"
+        )
+    return env, sheets
+
+
 def launch(
     source: Path, scratch: Path, rates_cache: str, display: dict[str, str], *, first_launch: bool
 ) -> float:
     with tempfile.TemporaryDirectory(dir=scratch, prefix="launch-") as directory:
         run = Path(directory)
-        env = qt_environment(run)
-        config = run / "config"
-        app_config = config / "sprytnyk.dev" / "Calculon"
-        app_config.mkdir(parents=True)
-        (app_config / "rates-cache.json").write_text(rates_cache, encoding="utf-8")
-
-        documents = run / "Documents"
-        documents.mkdir()
-        (config / "user-dirs.dirs").write_text(
-            f'XDG_DOCUMENTS_DIR="{documents}"\n', encoding="utf-8"
+        env, sheets = launch_environment(
+            run, rates_cache, display, None if first_launch else ARITHMETIC_SHEET
         )
-        sheets = documents / "Calculon"
-        if not first_launch:
-            sheets.mkdir()
-            (sheets / "Budget.txt").write_text(
-                "rent = $900\nfood = $300\nrent + food\n", encoding="utf-8"
-            )
-            (app_config / "settings.ini").write_text(
-                f"[General]\nsheets_dir={sheets}\nlast_sheet=Budget.txt\n", encoding="utf-8"
-            )
-
-        env.update(display, QT_QPA_PLATFORM="xcb", PYTHONPYCACHEPREFIX=str(scratch / "bytecode"))
+        env["PYTHONPYCACHEPREFIX"] = str(scratch / "bytecode")
         if first_launch:
-            env.update(
-                CALCULON_BENCHMARK_SHEETS=str(sheets),
-                PYTHONPATH=str(scratch / "probe"),
-            )
+            env["PYTHONPATH"] = str(scratch / "probe")
         try:
             elapsed = time_visible_launch(source, env, display, run / "startup.log")
         except ValueError as exc:
@@ -232,14 +238,18 @@ def launch(
         return elapsed
 
 
+def make_rates_cache(source: Path) -> str:
+    rates = json.loads((source / "assets" / "rates-fallback.json").read_text(encoding="utf-8"))
+    return json.dumps({"fetched_at": time.time(), "table": rates})
+
+
 def measure_startup(
     base: Path, scratch: Path, samples: int, display: dict[str, str]
 ) -> list[tuple[str, str, str]]:
     probe = scratch / "probe"
     probe.mkdir()
     shutil.copyfile(Path(__file__).with_name("startup_probe.py"), probe / "sitecustomize.py")
-    rates = json.loads((base / "assets" / "rates-fallback.json").read_text(encoding="utf-8"))
-    rates_cache = json.dumps({"fetched_at": time.time(), "table": rates})
+    rates_cache = make_rates_cache(base)
     sources = (base, ROOT)
     rows = []
     for label, first_launch in (
@@ -261,6 +271,76 @@ def measure_startup(
     return rows
 
 
+def measure_packaged_startup(
+    base: Path, scratch: Path, samples: int, display: dict[str, str]
+) -> list[tuple[str, str, str]]:
+    from scripts import packaged_startup as profile
+
+    rates_cache = make_rates_cache(base)
+    updated = scratch / "updated"
+    profile.copy_packaged_sources(ROOT, updated)
+    bundles = (
+        profile.build(base, scratch / "package-base"),
+        profile.build(updated, scratch / "package-updated"),
+    )
+
+    def runs(sheet: str | None, launcher: str) -> dict[Path, list[dict[str, float]]]:
+        def trial(bundle: Path) -> dict[str, float]:
+            with tempfile.TemporaryDirectory(dir=scratch, prefix="launch-") as directory:
+                env, sheets = launch_environment(Path(directory), rates_cache, display, sheet)
+                result = profile.launch(bundle / launcher, env)
+                if sheet is None and not (sheets / "Welcome.txt").is_file():
+                    raise ValueError(f"{bundle} did not create Welcome.txt on first launch")
+                return result
+
+        timings: dict[Path, list[dict[str, float]]] = {}
+        for bundle in bundles:
+            trial(bundle)
+            timings[bundle] = []
+        for sample in range(samples):
+            for bundle in bundles if sample % 2 == 0 else reversed(bundles):
+                timings[bundle].append(trial(bundle))
+        return timings
+
+    def rows_for(
+        label: str, timings: dict[Path, list[dict[str, float]]], phases: tuple[str, ...]
+    ) -> list[tuple[str, str, str]]:
+        def median(bundle: Path, phase: str) -> str:
+            values = [run[phase] for run in timings[bundle] if phase in run]
+            return f"{statistics.median(values):.1f} ms" if values else "—"
+
+        return [
+            (f"{label} · {phase}", median(bundles[0], phase), median(bundles[1], phase))
+            for phase in phases
+        ]
+
+    rows = []
+    for label, sheet in (
+        ("Saved arithmetic", ARITHMETIC_SHEET),
+        ("First launch", None),
+        ("Saved unit conversion", ARITHMETIC_SHEET + "10 km in miles\n"),
+    ):
+        rows.extend(rows_for(label, runs(sheet, "calculon"), profile.PHASES))
+    diagnostic = runs(ARITHMETIC_SHEET, "calculon-debug")
+    if not all(
+        phase in run
+        for timings in diagnostic.values()
+        for run in timings
+        for phase in profile.BOOT_PHASES
+    ):
+        raise ValueError("PyInstaller did not log the start of embedded Python")
+    rows.extend(rows_for("Saved arithmetic", diagnostic, profile.BOOT_PHASES))
+    hooks = {
+        phase
+        for timings in diagnostic.values()
+        for run in timings
+        for phase in run
+        if phase.startswith("Runtime hook ")
+    }
+    rows.extend(rows_for("Saved arithmetic", diagnostic, tuple(sorted(hooks))))
+    return rows
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -272,11 +352,17 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--suite-only", action="store_true", help="compare tests and coverage")
     mode.add_argument("--startup-only", action="store_true", help="compare startup times")
+    mode.add_argument(
+        "--packaged-startup", action="store_true", help="build and profile packaged startup"
+    )
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
-    if not args.startup_only and find_spec("coverage") is None:
+    measure_suite = not (args.startup_only or args.packaged_startup)
+    if measure_suite and find_spec("coverage") is None:
         parser.error("Coverage.py is missing from this Python environment; see AGENTS.md")
+    if args.packaged_startup and find_spec("PyInstaller") is None:
+        parser.error("Packaged startup timing requires PyInstaller in this Python environment")
 
     try:
         display = None if args.suite_only else x11_environment()
@@ -284,11 +370,13 @@ def main() -> None:
             scratch = Path(directory)
             base = snapshot(args.base, scratch)
             rows = []
-            if not args.startup_only:
+            if measure_suite:
                 committed = run_suite(base, scratch / "suite-base")
                 updated = run_suite(ROOT, scratch / "suite-updated")
                 rows.extend((key, value, updated[key]) for key, value in committed.items())
-            if display is not None:
+            if args.packaged_startup:
+                rows.extend(measure_packaged_startup(base, scratch, args.samples, display))
+            elif display is not None:
                 rows.extend(measure_startup(base, scratch, args.samples, display))
     except subprocess.CalledProcessError as exc:
         if exc.stdout:
