@@ -146,6 +146,7 @@ class Sidebar(QWidget):
         saved = open_settings().value("sidebar/expanded", []) or []
         self.expanded: set[str] = {str(k) for k in (saved if isinstance(saved, list) else [saved])}
         self.expanded.discard("")
+        self._collapsed_sections: set[str] = set()
         self.current: tuple[str, str] | None = None  # (kind, key) of the open sheet
         self._move_source: tuple[str, str] | None = None
         layout = QVBoxLayout(self)
@@ -273,7 +274,8 @@ class Sidebar(QWidget):
         if kind in (DIRECTORY, SECTION):
             flags |= Qt.ItemFlag.ItemIsDropEnabled
         if kind == SECTION:
-            flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsDropEnabled
+            if not self.tree.vim_selection and not (self.moving and key == ""):
+                flags &= ~Qt.ItemFlag.ItemIsSelectable
             f = QFont(self.tree.font())
             f.setBold(True)
             f.setPointSizeF(f.pointSizeF() * 0.8)
@@ -319,10 +321,8 @@ class Sidebar(QWidget):
                 for node in pinned:
                     it = self._item(node.name, PINNED, node.rel, pin_icon)
                     sec.addChild(it)
-                sec.setExpanded(True)
+                sec.setExpanded(self._section_expanded(PINNED))
             sec = self._item(self.t("sheets").upper(), SECTION, "")
-            if self._move_source is not None:
-                sec.setFlags(sec.flags() | Qt.ItemFlag.ItemIsSelectable)
             tree.addTopLevelItem(sec)
 
             def add(parent: QTreeWidgetItem, nodes) -> None:
@@ -337,7 +337,7 @@ class Sidebar(QWidget):
                         parent.addChild(it)
 
             add(sec, contents.tree.children)
-            sec.setExpanded(True)
+            sec.setExpanded(self._section_expanded(""))
             help_item = self._item(
                 self.t("help"),
                 HELP,
@@ -434,14 +434,28 @@ class Sidebar(QWidget):
         QTimer.singleShot(0, tree, lambda: tree.setAnimated(True))
         self._contents = contents
 
+    def _section_expanded(self, key: str) -> bool:
+        return (
+            not self.tree.vim_selection
+            or key not in self._collapsed_sections
+            or (self.moving and key == "")
+        )
+
     def _show_current(self, item: QTreeWidgetItem) -> None:
-        """Select an item and open the directories it sits in, remembering them as open."""
-        p = item.parent()
-        while p is not None:
-            if not p.isExpanded():
-                p.setExpanded(True)
-            self._remember(p, True)
-            p = p.parent()
+        """Reveal an item, stopping at the heading of a folded section."""
+        parents = []
+        parent = item.parent()
+        while parent is not None:
+            parents.append(parent)
+            parent = parent.parent()
+        for parent in reversed(parents):
+            kind, key = parent.data(0, ROLE)
+            if kind == SECTION and not self._section_expanded(key):
+                item = parent
+                break
+            if not parent.isExpanded():
+                parent.setExpanded(True)
+            self._remember(parent, True)
         self.tree.setCurrentItem(item)
         self.tree.scrollToItem(item)
 
@@ -450,15 +464,25 @@ class Sidebar(QWidget):
         if not data:
             return
         kind, key = data
-        key = TRASH_DIR if kind == TRASH else key
-        if kind in (DIRECTORY, TRASH):
+        if kind == SECTION and self.tree.vim_selection and not self.moving:
+            if expanded:
+                self._collapsed_sections.discard(key)
+            else:
+                self._collapsed_sections.add(key)
+        elif kind in (DIRECTORY, TRASH):
+            key = TRASH_DIR if kind == TRASH else key
             (self.expanded.add if expanded else self.expanded.discard)(key)
             open_settings().setValue("sidebar/expanded", sorted(self.expanded))
 
     def select(self, kind: str, key: str) -> None:
-        """Highlight the open sheet. Only moves the selection; the list stays as it is."""
-        self.current = (SHEET if kind == PINNED else kind, key)
-        item = self._find(*self.current)
+        """Highlight the open sheet or its section heading if it is folded."""
+        kind = SHEET if kind == PINNED else kind
+        self.current = (kind, key)
+        item = None
+        if kind == SHEET and not self._section_expanded("") and self._section_expanded(PINNED):
+            item = self._find(PINNED, key)
+        if item is None:
+            item = self._find(kind, key)
         if item is None or self.search.text().strip():
             self.rebuild(selection=self.current)
             return
@@ -524,13 +548,16 @@ class Sidebar(QWidget):
             item.setExpanded(not item.isExpanded())
 
     def open_current(self) -> bool:
-        """Enter in vim mode: open the selected item, or open or close a directory.
+        """Enter in vim mode: open the selected item, or toggle a branch.
         True if it opened a sheet, help or a trashed sheet."""
         item = self.tree.currentItem()
-        if item is None:
+        if item is None or self.moving:
+            return False
+        data = item.data(0, ROLE)
+        if data and data[0] == SECTION:
+            item.setExpanded(not item.isExpanded())
             return False
         self._clicked(item)
-        data = item.data(0, ROLE)
         return bool(data) and data[0] in (SHEET, PINNED, HELP, TRASHED)
 
     def _selected(self) -> tuple[str, str] | None:
@@ -589,6 +616,7 @@ class Sidebar(QWidget):
         root = self._find(SECTION, "")
         if root is not None:
             root.setFlags(root.flags() | Qt.ItemFlag.ItemIsSelectable)
+            root.setExpanded(True)
 
     def cancel_move(self) -> None:
         source, self._move_source = self._move_source, None
@@ -602,13 +630,19 @@ class Sidebar(QWidget):
         self.tree.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.move_notice.hide()
         self._show_move_destinations(False)
+        restore_source = self._selected() == (SECTION, "")
         root = self._find(SECTION, "")
         if root is not None:
-            root.setFlags(root.flags() & ~Qt.ItemFlag.ItemIsSelectable)
-        if self._selected() == (SECTION, ""):
+            if self.tree.vim_selection:
+                expanded = self._section_expanded("")
+                root.setExpanded(expanded)
+                restore_source = restore_source or not expanded
+            else:
+                root.setFlags(root.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+        if restore_source:
             item = self._find(*source)
             if item is not None:
-                self.tree.setCurrentItem(item)
+                self._show_current(item)
 
     def finish_move(self) -> None:
         data = self._selected()

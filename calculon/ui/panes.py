@@ -166,7 +166,6 @@ class PaneKeys(QObject):
             self.sidebar.start_move()
             return True
         if token in (DOWN, UP):
-            # the list's own arrow keys, so j and k skip the section titles as arrows do
             self._list_step(token)
             return True
         if token == ENTER:

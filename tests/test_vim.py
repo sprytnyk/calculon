@@ -806,6 +806,62 @@ def test_j_k_and_enter_in_the_sheet_list(vim, app) -> None:
     assert app.focusWidget() is ed
 
 
+def test_vim_enter_folds_each_sidebar_section(vim, app) -> None:
+    sidebar, tree = vim.sidebar, vim.sidebar.tree
+    vim.store.pin("Sheet.txt")
+    sidebar.rebuild()
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    ctrl_w(vim.editor, "h")
+    pin = sidebar._find("pinned", "Sheet.txt")
+    tree.setCurrentItem(pin)
+    pinned = pin.parent()
+    sheets = sidebar._find("section", "")
+    QTest.keyClicks(tree, "k")
+    assert tree.currentItem() is pinned and pinned.isSelected()
+    viewport = tree.viewport()
+    y = tree.visualItemRect(pinned).center().y()
+    x = viewport.width() - 10
+    assert viewport.grab().toImage().pixelColor(x, y) == tree.palette().highlight().color()
+    QTest.keyClick(tree, Qt.Key.Key_Return)
+    assert not pinned.isExpanded() and sheets.isExpanded()
+    assert tree.currentItem() is pinned and app.focusWidget() is tree
+
+    QTest.keyClicks(tree, "j")
+    assert tree.currentItem() is sheets and sheets.isSelected()
+    QTest.keyClick(tree, Qt.Key.Key_Return)
+    assert not sheets.isExpanded()
+    sidebar.rebuild()
+    sheets = sidebar._find("section", "")
+    pinned = sidebar._find("section", "pinned")
+    assert tree.currentItem() is sheets and not sheets.isExpanded()
+    assert not pinned.isExpanded()
+
+    sidebar.search.setText("Untitled")
+    assert tree.currentItem().text(0) == "Untitled"
+    sidebar.search.clear()
+    sheets = sidebar._find("section", "")
+    pinned = sidebar._find("section", "pinned")
+    assert tree.currentItem() is sheets and not sheets.isExpanded()
+    assert not pinned.isExpanded()
+
+    QTest.keyClicks(tree, "k")
+    QTest.keyClick(tree, Qt.Key.Key_Return)
+    assert pinned.isExpanded() and not sheets.isExpanded()
+    QTest.keyClicks(tree, "j")
+    assert tree.currentItem() is pinned.child(0)
+    QTest.keyClick(tree, Qt.Key.Key_Return)
+    assert vim.current == ("sheet", "Sheet.txt") and app.focusWidget() is vim.editor
+    assert not sheets.isExpanded()
+
+    ctrl_w(vim.editor, "h")
+    QTest.keyClicks(tree, "j")
+    assert tree.currentItem() is sheets
+    QTest.keyClick(tree, Qt.Key.Key_Return)
+    assert sheets.isExpanded() and pinned.isExpanded()
+    assert app.focusWidget() is tree
+
+
 def test_sidebar_pin_show_and_rename_keys(vim, app, monkeypatch) -> None:
     sidebar, tree = vim.sidebar, vim.sidebar.tree
     vim.activateWindow()
@@ -869,7 +925,8 @@ def test_move_can_select_root_and_escape_cancels(vim, app) -> None:
     tree.setCurrentItem(root)
     esc(tree)
     assert not sidebar.moving and vim.store.path(rel).exists()
-    assert not root.flags() & Qt.ItemFlag.ItemIsSelectable
+    assert root.flags() & Qt.ItemFlag.ItemIsSelectable
+    assert tree.currentItem() is sidebar._find("sheet", rel)
     QTest.keyClicks(tree, "m")
     QTest.keyClicks(tree, "kk")
     assert tree.currentItem() is root
@@ -914,11 +971,15 @@ def test_move_from_pin_stays_in_sheet_tree(vim) -> None:
     vim.activateWindow()
     assert QTest.qWaitForWindowActive(vim)
     tree.setFocus()
+    root = sidebar._find("section", "")
+    tree.setCurrentItem(root)
+    QTest.keyClick(tree, Qt.Key.Key_Return)
+    assert not root.isExpanded()
     tree.setCurrentItem(sidebar._find("pinned", "Untitled.txt"))
     QTest.keyClicks(tree, "m")
     pinned = sidebar._find("section", "pinned")
-    root = sidebar._find("section", "")
     assert pinned.isHidden()
+    assert root.isExpanded()
     assert tree.currentItem() is sidebar._find("sheet", "Untitled.txt")
     QTest.keyClicks(tree, "kk")
     assert tree.currentItem() is root
@@ -928,7 +989,9 @@ def test_move_from_pin_stays_in_sheet_tree(vim) -> None:
     QTest.keyClicks(tree, "j")
     assert tree.currentItem() is last_sheet
     esc(tree)
+    assert not root.isExpanded()
     assert not pinned.isHidden()
+    assert tree.currentItem() is pinned.child(0)
     assert not sidebar._find("help", "").isHidden()
     assert not sidebar._find("trash", "").isHidden()
 
