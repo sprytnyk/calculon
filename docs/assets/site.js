@@ -376,7 +376,6 @@
         show(next);
       });
     });
-    root.querySelector(".rates-note [data-rates-date]").textContent = DATA.rates_date;
     whenSeen(root, () => show(0));
   }
 
@@ -481,6 +480,9 @@
     link.addEventListener("click", () => remember("lang", link.dataset.lang));
   }
 
+  for (const date of document.querySelectorAll("[data-rates-date]")) {
+    date.textContent = DATA.rates_date;
+  }
   heroWindow();
   examples();
   downloads();

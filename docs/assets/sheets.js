@@ -759,81 +759,25 @@ window.CALCULON = {
       "status": ""
      },
      {
-      "text": "@to",
+      "text": "@to 2026-11-18",
       "spans": [
        [
         0,
         3,
         "keyword"
-       ]
-      ],
-      "answer": "19 November",
-      "total": false,
-      "status": ""
-     },
-     {
-      "text": "2026-11-14 + 3 weeks",
-      "spans": [
-       [
-        0,
-        10,
-        "number"
        ],
        [
-        11,
-        12,
-        "operator"
-       ],
-       [
-        13,
+        4,
         14,
         "number"
-       ],
-       [
-        15,
-        20,
-        "unit"
        ]
       ],
-      "answer": "5 December",
+      "answer": "1 day over",
       "total": false,
-      "status": ""
-     },
-     {
-      "text": "days between 2026-11-14 and 2026-12-25",
-      "spans": [
-       [
-        0,
-        4,
-        "unit"
-       ],
-       [
-        5,
-        12,
-        "keyword"
-       ],
-       [
-        13,
-        23,
-        "number"
-       ],
-       [
-        24,
-        27,
-        "keyword"
-       ],
-       [
-        28,
-        38,
-        "number"
-       ]
-      ],
-      "answer": "41 days",
-      "total": false,
-      "status": "Total: 41 days"
+      "status": "Total: -1 day"
      }
     ],
-    "total": "Total: 41 days"
+    "total": "Total: -1 day"
    },
    "spelling": {
     "name": "Ремонт кухні",
@@ -1739,81 +1683,25 @@ window.CALCULON = {
       "status": ""
      },
      {
-      "text": "@до",
+      "text": "@до 2026-11-18",
       "spans": [
        [
         0,
         3,
         "keyword"
-       ]
-      ],
-      "answer": "19 листопада",
-      "total": false,
-      "status": ""
-     },
-     {
-      "text": "2026-11-14 + 3 тижні",
-      "spans": [
-       [
-        0,
-        10,
-        "number"
        ],
        [
-        11,
-        12,
-        "operator"
-       ],
-       [
-        13,
+        4,
         14,
         "number"
-       ],
-       [
-        15,
-        20,
-        "unit"
        ]
       ],
-      "answer": "5 грудня",
+      "answer": "перевищено: 1 день",
       "total": false,
-      "status": ""
-     },
-     {
-      "text": "днів між 2026-11-14 і 2026-12-25",
-      "spans": [
-       [
-        0,
-        4,
-        "unit"
-       ],
-       [
-        5,
-        8,
-        "keyword"
-       ],
-       [
-        9,
-        19,
-        "number"
-       ],
-       [
-        20,
-        21,
-        "keyword"
-       ],
-       [
-        22,
-        32,
-        "number"
-       ]
-      ],
-      "answer": "41 день",
-      "total": false,
-      "status": "Разом: 41 день"
+      "status": "Разом: -1 день"
      }
     ],
-    "total": "Разом: 41 день"
+    "total": "Разом: -1 день"
    },
    "spelling": {
     "name": "Ремонт кухні",

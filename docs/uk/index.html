@@ -105,6 +105,10 @@
           </div>
           <div class="statusbar"><span class="total"></span></div>
         </div>
+        <p class="rates-note">
+          У прикладах використано курси із застосунку станом на <span data-rates-date></span>.
+          Calculon перевіряє нові курси раз на день.
+        </p>
       </div>
 
       <section id="examples">
@@ -131,8 +135,7 @@
               <button class="tab" role="tab" data-sheet="dates" data-icon="sheet">
                 <strong>Дати й розклад</strong>
                 <span class="text"
-                  >Додавайте тижні до дати, рахуйте дні між датами або плануйте поїздку з @від і
-                  @до.</span
+                  >Задайте дати поїздки з @від і @до. Перевірте, чи вистачить часу на всі зупинки.</span
                 >
               </button>
             </div>
@@ -144,10 +147,6 @@
                 <div class="window-body"><div class="sheet" role="tabpanel"></div></div>
                 <div class="statusbar"><span class="total"></span></div>
               </div>
-              <p class="rates-note">
-                У прикладах діють курси від <span data-rates-date></span>, які є в застосунку.
-                Calculon перевіряє нові курси раз на день.
-              </p>
             </div>
           </div>
         </div>
@@ -211,7 +210,8 @@
               <h3>Довідка й підказки</h3>
               <p>
                 Спробуйте приклади з аркуша довідки у своєму аркуші.
-                Відкрийте його комбінацією Cmd+Shift+H у macOS або клавішею F1 у Windows і Linux.
+                Відкрийте його комбінацією <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> у macOS
+                або клавішею <kbd>F1</kbd> у Windows і Linux.
                 Наведіть вказівник на червоний <code>!</code> поруч із рядком, щоб дізнатися,
                 чому немає відповіді.
               </p>
@@ -221,7 +221,7 @@
               <h3>Режим Vim</h3>
               <p>
                 Увімкніть режим Vim у налаштуваннях. Він має режими Normal, Insert і Visual.
-                У режимі Normal натисніть <code>K</code>, щоб показати або сховати підказку.
+                У режимі Normal натисніть <kbd>K</kbd>, щоб показати або сховати підказку.
                 Комбінації клавіш є в меню "Довідка". Calculon використовує
                 <a href="https://github.com/sprytnyk/side-vim">side-vim</a>.
               </p>
@@ -231,7 +231,8 @@
               <h3>Режим фокусування й "Завжди поверх"</h3>
               <p>
                 Режим фокусування ховає бічну панель і дату оновлення курсів, а у Windows і Linux
-                ще й рядок меню. Натисніть Ctrl+Shift+F або Cmd+Shift+F у macOS. У меню "Вигляд"
+                ще й рядок меню. Натисніть <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> або
+                <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> у macOS. У меню "Вигляд"
                 є також пункт "Завжди поверх інших вікон".
               </p>
             </div>
@@ -315,7 +316,7 @@
               <p>
                 Між елементами списку й аргументами функцій ставте крапку з комою, як у
                 <code>round(1234; 2)</code>. На тій самій сторінці можна вибрати, яку валюту
-                означає просто <code>$</code>. Типово це долар США.
+                означає просто <code>$</code>. За замовчуванням це долар США.
               </p>
             </div>
           </details>
@@ -376,7 +377,8 @@
               </p>
               <p>
                 Виберіть Перевіряти правопис у меню Вигляд.
-                Або натисніть Cmd+Option+S у macOS чи F7 у Windows і Linux.
+                Або натисніть <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>S</kbd> у macOS чи
+                <kbd>F7</kbd> у Windows і Linux.
                 Словник англійського правопису можна вибрати в розділі "Правопис" у налаштуваннях.
               </p>
             </div>
@@ -418,6 +420,6 @@
     </footer>
 
     <script src="../assets/sheets.js"></script>
-    <script src="../assets/site.js"></script>
+    <script src="../assets/site.js?v=2"></script>
   </body>
 </html>

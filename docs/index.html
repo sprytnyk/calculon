@@ -113,6 +113,10 @@
           </div>
           <div class="statusbar"><span class="total"></span></div>
         </div>
+        <p class="rates-note">
+          The examples use Calculon's bundled exchange rates from
+          <span data-rates-date></span>. The app checks for new rates once a day.
+        </p>
       </div>
 
       <section id="examples">
@@ -136,8 +140,7 @@
               <button class="tab" role="tab" data-sheet="dates" data-icon="sheet">
                 <strong>Dates and timelines</strong>
                 <span class="text"
-                  >Add weeks to a date, count the days between dates, or plan a trip with @from and
-                  @to.</span
+                  >Set your trip dates with @from and @to. See if you have time for each stop.</span
                 >
               </button>
             </div>
@@ -149,10 +152,6 @@
                 <div class="window-body"><div class="sheet" role="tabpanel"></div></div>
                 <div class="statusbar"><span class="total"></span></div>
               </div>
-              <p class="rates-note">
-                The examples use the rates that came with the app, dated
-                <span data-rates-date></span>. Calculon checks for new rates once a day.
-              </p>
             </div>
           </div>
         </div>
@@ -216,7 +215,8 @@
               <h3>Help and hints</h3>
               <p>
                 The Help sheet has examples you can try in your own sheet.
-                Open it with Cmd+Shift+H on macOS or F1 on Windows and Linux.
+                Open it with <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> on macOS or
+                <kbd>F1</kbd> on Windows and Linux.
                 Hover over a red <code>!</code> next to a line to see why it has no answer.
               </p>
             </div>
@@ -225,7 +225,7 @@
               <h3>Vim mode</h3>
               <p>
                 Turn on Vim mode in Settings to use Normal, Insert and Visual modes. Press
-                <code>K</code> in Normal mode to show or hide a hint. See Keyboard Shortcuts in
+                <kbd>K</kbd> in Normal mode to show or hide a hint. See Keyboard Shortcuts in
                 the Help menu. Calculon uses <a href="https://github.com/sprytnyk/side-vim">side-vim</a>.
               </p>
             </div>
@@ -234,7 +234,8 @@
               <h3>Focus mode and always on top</h3>
               <p>
                 Focus Mode hides the sidebar and the rates date. It also hides the menu bar on
-                Linux and Windows. Use Ctrl+Shift+F, or Cmd+Shift+F on macOS. The View menu also
+                Linux and Windows. Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>, or
+                <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> on macOS. The View menu also
                 has Always on Top.
               </p>
             </div>
@@ -379,7 +380,8 @@
               </p>
               <p>
                 Turn on Check Spelling in the View menu.
-                The shortcut is Cmd+Option+S on macOS or F7 on Windows and Linux.
+                The shortcut is <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>S</kbd> on macOS or
+                <kbd>F7</kbd> on Windows and Linux.
                 To pick an English dictionary, open Spell Check in Settings.
               </p>
             </div>
@@ -421,6 +423,6 @@
     </footer>
 
     <script src="assets/sheets.js"></script>
-    <script src="assets/site.js"></script>
+    <script src="assets/site.js?v=2"></script>
   </body>
 </html>
