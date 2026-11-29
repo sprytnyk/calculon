@@ -35,8 +35,9 @@ Most sheets that use [Soulver's syntax](https://documentation.soulver.app/) work
 - Write in English or Ukrainian. The app menus and messages are available in both languages.
 - Organise sheets in directories, pin the ones you use often, and restore deleted sheets
   from Trash.
-- Sheets save as you type. Press Ctrl+S (Cmd+S on macOS) to save immediately.
-  In Vim mode, use `:w` to save, `:q` to quit or `:wq` to save and quit.
+- Sheets save as you type. Press <kbd>Ctrl</kbd>+<kbd>S</kbd>
+  (<kbd>Cmd</kbd>+<kbd>S</kbd> on macOS) to save immediately. In Vim mode, use `:w` to
+  save, `:q` to quit or `:wq` to save and quit.
   If the file on disk and your open sheet both change, choose **Reload from disk**,
   **Save a copy**, or **Overwrite file**.
 - Choose Glacier or Ember, then choose light mode, dark mode or the system setting.
@@ -100,7 +101,7 @@ You can write `18 Jan 2026` or `January 18, 2026`. Leave out the year to use the
 Calculon shows times in 24-hour format by default. Choose 12-hour display in Settings.
 
 Hover over a red underline or a red `!` in the results pane to see the warning.
-In Vim Normal mode, press `K` to show or hide the warning at the cursor.
+In Vim Normal mode, press <kbd>K</kbd> to show or hide the warning at the cursor.
 
 > [!IMPORTANT]
 > Changing the number format recalculates the open sheet and keeps its text intact.
