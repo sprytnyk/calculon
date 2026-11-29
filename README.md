@@ -59,19 +59,6 @@ Most sheets that use [Soulver's syntax](https://documentation.soulver.app/) work
 | Open the help sheet | <kbd>F1</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> |
 | Open keyboard shortcuts | <kbd>Shift</kbd>+<kbd>F1</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> |
 
-In Vim mode, press `d` in the sidebar to move a sheet or directory to Trash. Select an item
-you moved to Trash and press `r` to restore it or `d` to delete it permanently. To empty
-Trash, select Trash itself and press `d`.
-
-In the sheet list, `p` pins or unpins a sheet, `o` shows it in the file manager, and
-`rn` renames it. To move a sheet or directory, press `m`, select the destination
-directory and press Enter. Select the Sheets heading to move it to the top level.
-While choosing a destination, use `h` and `l` to close and open directories. Press Esc
-to cancel the move.
-
-> [!CAUTION]
-> Deleting an item from Trash or emptying Trash can't be undone.
-
 ## Calculon, Soulver and Numara
 
 Numara uses Math.js with a smaller set of plain-English phrases. Some lines in a
@@ -85,7 +72,6 @@ Calculon sheet need rewriting when pasted into Numara.
 | Function plots        | No                                           | No                                    | Interactive plots with SVG export                  |
 | Platforms             | Linux, Windows, macOS                        | macOS, iPhone, iPad                   | Linux, Windows, macOS, web                         |
 | Price                 | Free                                         | $59 once, 60-day free trial           | Free                                               |
-| Setapp                | No                                           | Yes                                   | No                                                 |
 | Licence               | MIT, open source                             | Proprietary                           | MIT, open source                                   |
 | Languages             | English, Ukrainian, in sheets and menus      | 9, in sheets too, mixed with English  | English in menus and calculation keywords          |
 | Variables             | Any letters, as in `оренда = 2400`           | Words and phrases, letters not stated | Unicode letters, as in `ücret = 2400`              |
