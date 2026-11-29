@@ -109,6 +109,10 @@ def text_offsets(text: str) -> range | list[int]:
     return offsets
 
 
+def visible_tooltip() -> str:
+    return QToolTip.text() if QToolTip.isVisible() else ""
+
+
 def fit_menu(click: QPoint, size: QSize, screen: QRect) -> QPoint:
     """Where a menu opened at `click` goes so all of it stays on `screen`.
 
@@ -722,6 +726,10 @@ class SheetEdit(QPlainTextEdit):
         self._vim_insert_start: QTextCursor | None = None
         self._vim_last_cursor: QTextCursor | None = None
         self._cursor_hint: tuple[int, str] | None = None
+        # Vim's K acts when the key comes up. Until then these keep the tooltip that was
+        # showing when K went down, and K's key code with it while K is down.
+        self._tooltip_before_k: str | None = None
+        self._k_down: tuple[int, str] | None = None
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.setVerticalScrollBar(SheetScrollBar(self))
         self.setTabChangesFocus(False)
@@ -874,6 +882,23 @@ class SheetEdit(QPlainTextEdit):
         event_type = event.type()
         if watched is self.results and event_type == QEvent.Type.ToolTip and self.results.toolTip():
             self._cursor_hint = None
+        if watched is self and isinstance(event, QKeyEvent):
+            if event_type == QEvent.Type.KeyRelease and self._k_down is not None:
+                k_key, tooltip = self._k_down
+                if event.key() == k_key and not event.isAutoRepeat():
+                    # On macOS, Qt hides tooltips on any key press or release, so a hint
+                    # shown as K goes down would close as it comes up
+                    self._toggle_cursor_hint(tooltip)
+                    self._k_down = None
+                    self._update_typing()
+                    return True
+            elif (
+                event_type == QEvent.Type.KeyPress
+                and event.text() != "K"
+                and not Qt.Key.Key_Shift <= event.key() <= Qt.Key.Key_ScrollLock
+            ):
+                # Another key pressed while K is down cancels K
+                self._k_down = self._tooltip_before_k = None
         if (
             event_type in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
             and (watched is self or watched is self._completer.popup())
@@ -894,9 +919,15 @@ class SheetEdit(QPlainTextEdit):
                     if event_type == QEvent.Type.KeyPress:
                         self.vim_sheet_history.emit(key == "<C-i>")
                     return True
-                if event_type == QEvent.Type.KeyPress and event.text() == "K":
-                    self._toggle_cursor_hint()
-                    self._update_typing()
+                if event.text() == "K" and event_type == QEvent.Type.ShortcutOverride:
+                    # On macOS, Qt hides the tooltip before the KeyPress gets here
+                    if not event.isAutoRepeat():
+                        self._tooltip_before_k = visible_tooltip()
+                elif event.text() == "K":
+                    if not event.isAutoRepeat():
+                        before, self._tooltip_before_k = self._tooltip_before_k, None
+                        shown = visible_tooltip() if before is None else before
+                        self._k_down = event.key(), shown
                     return True
         return super().eventFilter(watched, event)
 
@@ -935,10 +966,11 @@ class SheetEdit(QPlainTextEdit):
             QToolTip.hideText()
         self._cursor_hint = None
 
-    def _toggle_cursor_hint(self) -> None:
+    def _toggle_cursor_hint(self, visible_text: str) -> None:
+        """Show or hide the hint at the cursor. visible_text is the tooltip that was
+        showing when K went down."""
         cursor = self.textCursor()
         pos = self.cursorRect().center()
-        visible_text = QToolTip.text() if QToolTip.isVisible() else ""
         if self._cursor_hint is not None and visible_text == self._cursor_hint[1]:
             text = visible_text
         else:

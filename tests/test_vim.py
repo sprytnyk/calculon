@@ -4,17 +4,18 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QHelpEvent, QKeyEvent, qt_set_sequence_auto_mnemonic
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QToolTip
 from side_vim import Mode
 from side_vim.keys import control_modifier
 
+from calculon.ui.editor import visible_tooltip
 from calculon.ui.settings_dialog import SettingsDialog
 from calculon.ui.shortcuts_dialog import ShortcutsDialog
 from calculon.ui.vim import ctrl
-from tests.test_ui import off_centre, pump, spell_window, underlined
+from tests.test_ui import off_centre, pump, spell_window, underlined, wait_for
 
 # Qt's Ctrl, for the app's shortcuts, is Cmd on macOS. Vim's Ctrl is the Control key there.
 APP_CTRL = Qt.KeyboardModifier.ControlModifier
@@ -287,6 +288,87 @@ def test_cursor_hint_stays_until_toggled_or_moving(vim, app, monkeypatch) -> Non
         QTest.keyClicks(ed, motion)
         assert tooltip == ""
         QTest.keyClicks(ed, back)
+
+
+class MacTooltipKeys(QObject):
+    """On macOS, Qt closes the tooltip at once when any key but a modifier goes down or
+    up (QTipLabel::eventFilter in qtooltip.cpp). Like Qt's, this filter is on the app,
+    so it runs before the editor's."""
+
+    def eventFilter(self, _watched, event) -> bool:  # noqa: N802
+        if event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease) and not (
+            Qt.Key.Key_Shift <= event.key() <= Qt.Key.Key_ScrollLock
+        ):
+            for widget in QApplication.topLevelWidgets():
+                if widget.objectName() == "qtooltip_label":
+                    widget.close()
+                    widget.deleteLater()
+        return False
+
+
+def send_k(ed, kind: QEvent.Type, repeat: bool) -> None:
+    shift = Qt.KeyboardModifier.ShiftModifier
+    QApplication.sendEvent(ed, QKeyEvent(kind, Qt.Key.Key_K, shift, "K", repeat))
+
+
+def k_down(ed, repeat: bool = False) -> None:
+    """Shift+K going down, as Qt sends it: ShortcutOverride, then KeyPress."""
+    send_k(ed, QEvent.Type.ShortcutOverride, repeat)
+    send_k(ed, QEvent.Type.KeyPress, repeat)
+
+
+def k_up(ed, repeat: bool = False) -> None:
+    send_k(ed, QEvent.Type.KeyRelease, repeat)
+
+
+@pytest.mark.parametrize("mac", [False, True], ids=["linux", "macos"])
+def test_k_hint_stays_after_k_comes_up(vim, app, mac) -> None:
+    ed = vim.editor
+    ed.setPlainText("100 100 1\n200 200 2")
+    ed.recalculate()
+    ed.moveCursor(ed.textCursor().MoveOperation.Start)
+    hint = "Use 1,234.56. Group digits in threes or leave them ungrouped."
+    rule = MacTooltipKeys()
+    if mac:
+        app.installEventFilter(rule)
+
+    def shown() -> str:
+        pump(app)
+        return visible_tooltip()
+
+    def wait_hidden() -> None:
+        # QToolTip.hideText closes the tooltip after 300 ms. The macOS rule closes it at once.
+        wait_for(app, lambda: not QToolTip.isVisible())
+
+    try:
+        QTest.keyClicks(ed, "K")
+        assert shown() == hint
+        QTest.keyClicks(ed, "K")
+        wait_hidden()
+        assert shown() == ""
+
+        # Holding K down toggles the hint once, when K comes up
+        k_down(ed)
+        assert shown() == ""
+        for _ in range(3):
+            if not mac:  # X11 repeats the release too
+                k_up(ed, repeat=True)
+            k_down(ed, repeat=True)
+        k_up(ed)
+        assert shown() == hint
+        QTest.keyClicks(ed, "K")
+        wait_hidden()
+
+        # Another key pressed while K is down cancels K
+        k_down(ed)
+        QTest.keyClicks(ed, "j")
+        k_up(ed)
+        assert ed.textCursor().blockNumber() == 1
+        assert shown() == ""
+    finally:
+        app.removeEventFilter(rule)
+        QToolTip.hideText()
+        wait_hidden()
 
 
 def test_cursor_motion_keeps_the_results_hover_tooltip(vim, app, monkeypatch) -> None:
