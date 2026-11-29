@@ -6,13 +6,15 @@ import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
-from . import net
 from .engine import RatesError, RateTable
 from .paths import FALLBACK_RATES, data_dir
+
+if TYPE_CHECKING:
+    from PySide6.QtNetwork import QNetworkAccessManager
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +27,10 @@ def fetch_rates(
     manager: QNetworkAccessManager, url: str, done: Callable[[RateTable | None, str], None]
 ) -> None:
     """Fetch one rates source for either the daily refresh or the Settings test."""
+    from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
+
+    from . import net
+
     request = net.request(url)
     request.setAttribute(
         QNetworkRequest.Attribute.RedirectPolicyAttribute,
@@ -86,7 +92,7 @@ class RatesService(QObject):
         self.fetched_at = 0.0
         self.error = ""
         self.busy = False
-        self._net = QNetworkAccessManager(self)
+        self._net: QNetworkAccessManager | None = None
         self._pending: list[str] = []
         self._load_initial()
         self._timer = QTimer(self)
@@ -144,6 +150,10 @@ class RatesService(QObject):
             self.busy = False
             self.status_changed.emit()
             return
+        if self._net is None:
+            from PySide6.QtNetwork import QNetworkAccessManager
+
+            self._net = QNetworkAccessManager(self)
         url = self._pending.pop(0)
         fetch_rates(self._net, url, partial(self._source_finished, url))
 

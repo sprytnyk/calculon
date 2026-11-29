@@ -15,7 +15,6 @@ English one. No Qt here: the editor decides which words to check and when.
 
 import codecs
 import ctypes
-import ctypes.util
 import logging
 import os
 import re
@@ -25,8 +24,6 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import Protocol
-
-from . import windows_spelling
 
 log = logging.getLogger(__name__)
 
@@ -102,9 +99,11 @@ def hunspell_dictionaries(locales: Iterable[str], dirs: Iterable[Path]) -> dict[
 @cache
 def load_library() -> ctypes.CDLL | None:
     """The Hunspell library, or None if this system doesn't have it."""
+    from ctypes.util import find_library
+
     names = list(LIBRARIES.get(platform_key(), ()))
     for short in ("hunspell-1.7", "hunspell"):
-        if found := ctypes.util.find_library(short):
+        if found := find_library(short):
             names.append(found)
     for name in names:
         try:
@@ -180,6 +179,8 @@ class Status:
 def probe() -> Status:
     locales = [locale for group in DICTIONARY_LOCALES.values() for locale in group]
     if platform_key() == "win32":
+        from . import windows_spelling
+
         try:
             tags = windows_spelling.supported_tags(locales)
         except OSError as exc:
@@ -203,6 +204,8 @@ class Dictionary(Protocol):
 def open_dictionary(source: str) -> Dictionary:
     """The dictionary for a `Status.dictionaries` value. Raises OSError if it won't load."""
     if platform_key() == "win32":
+        from . import windows_spelling
+
         return windows_spelling.WindowsDictionary(source)
     lib = load_library()
     if lib is None:

@@ -5,7 +5,6 @@ from dataclasses import replace
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase
-from PySide6.QtNetwork import QNetworkAccessManager
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -140,6 +139,8 @@ class Card(QFrame):
 
 class SettingsDialog(QDialog):
     def __init__(self, settings: Settings, tr, parent: QWidget | None = None):
+        from PySide6.QtNetwork import QNetworkAccessManager
+
         super().__init__(parent)
         self.t = tr
         self.original = settings

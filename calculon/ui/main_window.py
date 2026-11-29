@@ -65,12 +65,10 @@ from ..storage import EXT, SheetChangedError, SheetStore, StorageError, sheet_fi
 from ..translations import LANGUAGES, tr
 from . import icons
 from . import theme as themes
-from .about_dialog import AboutDialog
 from .directory_dialog import directory_error
 from .editor import EDIT_MENU, KIND_ORDER, SheetEdit, sheet_text
 from .find_bar import FindBar
 from .panes import PaneKeys
-from .settings_dialog import SettingsDialog
 from .shortcuts_dialog import ShortcutsDialog, key_text
 from .sidebar import DIRECTORY, HELP, SHEET, TRASHED, Sidebar
 
@@ -146,6 +144,7 @@ class MainWindow(QMainWindow):
         self.settings = settings or Settings.load()
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self.settings.always_on_top)
         self.theme = themes.resolve(self.settings.theme, self.settings.colours)
+        themes.apply(QApplication.instance(), self.theme)
         self.font_family = load_fonts()
         self.store, sheets = self._open_store(self.settings.sheets_dir)
         self.current: tuple[str, str] = ("", "")  # (kind, key)
@@ -718,6 +717,8 @@ class MainWindow(QMainWindow):
         self._show_settings()
 
     def _show_settings(self) -> None:
+        from .settings_dialog import SettingsDialog
+
         self._warn_missing_english_dictionary()
         dlg = SettingsDialog(self.settings, self.t, self)
         try:
@@ -1594,6 +1595,8 @@ class MainWindow(QMainWindow):
         ShortcutsDialog(self.menuBar(), self.t, self, vim=self.editor.vim_on()).exec()
 
     def about(self) -> None:
+        from .about_dialog import AboutDialog
+
         AboutDialog(self.t, self.theme, self.windowIcon().pixmap(64, 64), self).exec()
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802

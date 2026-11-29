@@ -3,12 +3,14 @@
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
-
-from dateutil.relativedelta import relativedelta
+from typing import TYPE_CHECKING
 
 from . import units as U
 from .currency import RatesError, RateTable
 from .diagnostics import DiagnosticError
+
+if TYPE_CHECKING:
+    from dateutil.relativedelta import relativedelta
 
 
 class CalcError(DiagnosticError, ValueError):
@@ -299,6 +301,8 @@ _REL_FIELDS = {
 
 
 def to_relativedelta(q: Q) -> relativedelta:
+    from dateutil.relativedelta import relativedelta
+
     kw: dict[str, float] = {}
     for unit, amount in q.time_parts():
         field_, mult = _REL_FIELDS[unit]
@@ -357,6 +361,8 @@ def _date_add(a: Value, b: Value, sign: int) -> Value:
 
 def date_diff(start: DateVal, end: DateVal, absolute: bool = False) -> Q:
     """Duration from start to end, as parts like '3 weeks 5 days'."""
+    from dateutil.relativedelta import relativedelta
+
     a, b = start.dt, end.dt
     # March 5, 10:00 - 11:30: a time on its own is on the same day as the date
     if start.has_date and not end.has_date:

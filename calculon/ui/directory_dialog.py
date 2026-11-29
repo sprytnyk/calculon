@@ -23,7 +23,6 @@ from ..storage import SheetStore
 from ..translations import tr
 from . import icons
 from . import theme as themes
-from .settings_dialog import Card, stylesheet
 from .theme import GLACIER_DARK
 
 
@@ -48,6 +47,8 @@ class DirectoryDialog(QDialog):
     """Stays open until the directory in the box can be created and written to."""
 
     def __init__(self, directory: str, error: str, language: str) -> None:
+        from .settings_dialog import Card, stylesheet
+
         super().__init__()
         self.language = language
         self.setObjectName("settings")  # the Settings window's look

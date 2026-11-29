@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 from PySide6.QtCore import QByteArray, QObject, QTimer, Signal
-from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 from calculon import rates
 from calculon.engine.currency import RatesError, RateTable
@@ -87,7 +87,7 @@ def test_bad_rate_reply_uses_fallback(app, monkeypatch, tmp_path, failure) -> No
     replies = iter((primary, fallback))
     requests = []
 
-    def get(request):
+    def get(_manager, request):
         requests.append(request)
         return next(replies)
 
@@ -97,8 +97,9 @@ def test_bad_rate_reply_uses_fallback(app, monkeypatch, tmp_path, failure) -> No
     service = rates.RatesService(
         ["https://primary.invalid/rates", "https://fallback.invalid/rates"]
     )
-    monkeypatch.setattr(service._net, "get", get)
+    monkeypatch.setattr(QNetworkAccessManager, "get", get)
     last_good = service.table
+    assert service._net is None
     service.refresh()
 
     assert requests[0].attribute(QNetworkRequest.Attribute.RedirectPolicyAttribute) == (
