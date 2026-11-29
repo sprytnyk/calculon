@@ -14,8 +14,8 @@
   uv --no-cache run --offline --no-sync python -m scripts.dev_report
   ```
 
-- The suite report uses the installed Coverage.py and measures line and branch coverage in the
-  same test run. Suite time includes coverage collection. If Coverage.py is missing, run the
+- The suite report uses Coverage.py 7.14 or newer to combine line and branch coverage from the
+  pytest workers. Suite time includes coverage collection. If Coverage.py is missing, run the
   relevant tests directly and mention that coverage was unavailable. Investigate coverage drops
   in the changed code.
 - Time startup when a change can affect it. Run the report on a local Linux X11 desktop with

@@ -272,6 +272,8 @@ make gif                # remake the dark and light demos and screenshots (needs
 
 `make clean` deletes `build/` and `dist/`, including any release archives in `dist/`.
 
+Pytest runs with up to eight workers. Use `uv run pytest -n 0` to run in one process.
+
 To check a Linux build, run `dist/calculon/calculon --self-test`. On Windows, run
 `dist/calculon/calculon.exe --self-test`. On macOS, run
 `dist/Calculon.app/Contents/MacOS/calculon --self-test`. The self-test runs the help sheet

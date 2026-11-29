@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QSettings, QStandardPaths
+from PySide6.QtCore import QCoreApplication, QSettings, QStandardPaths
 
 from calculon import paths, rates
 from calculon.settings import Settings, open_settings, own_words_file
@@ -63,11 +63,13 @@ def test_config_dir_matches_loka(app, monkeypatch, tmp_path, platform, env, base
     for key, value in env.items():
         monkeypatch.setenv(key, str(tmp_path / value))
     expected = Path(base).expanduser() if base.startswith("~") else tmp_path / base
-    assert paths.config_dir() == expected / "calculon-tests" / "Calculon"
+    assert paths.config_dir() == expected / QCoreApplication.organizationName() / "Calculon"
 
 
 def test_relative_xdg_config_home_is_ignored(app, monkeypatch) -> None:
     """The XDG spec says to ignore a relative XDG_CONFIG_HOME, so Calculon uses ~/.config."""
     monkeypatch.setattr(paths, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setenv("XDG_CONFIG_HOME", "relative")
-    assert paths.config_dir() == Path.home() / ".config" / "calculon-tests" / "Calculon"
+    assert paths.config_dir() == (
+        Path.home() / ".config" / QCoreApplication.organizationName() / "Calculon"
+    )

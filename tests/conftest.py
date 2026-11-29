@@ -27,10 +27,12 @@ def home(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="module")
-def app(home: Path):
-    QCoreApplication.setOrganizationName("calculon-tests")
+def app(home: Path, worker_id: str):
+    # Windows keeps native settings in the registry, so isolated homes aren't enough.
+    organization = "calculon-tests" if worker_id == "master" else f"calculon-tests-{worker_id}"
+    QCoreApplication.setOrganizationName(organization)
     QCoreApplication.setApplicationName("Calculon")
-    paths.old_settings().clear()  # Windows keeps these in the registry, outside home
+    paths.old_settings().clear()
     return QApplication.instance() or QApplication([])
 
 

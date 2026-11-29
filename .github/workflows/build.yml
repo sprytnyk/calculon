@@ -115,14 +115,14 @@ jobs:
       - name: Tests, including Hunspell with the dictionaries above (macOS)
         if: runner.os == 'macOS'
         run: |
-          uv run --no-sync pytest -v -rs 2>&1 | tee "$RUNNER_TEMP/macos-tests.log"
+          uv run --no-sync pytest -n 0 -v -rs 2>&1 | tee "$RUNNER_TEMP/macos-tests.log"
           # without the dictionaries, pytest would skip the real spelling test instead of failing
           grep -q "test_spelling_loads_real_dictionaries_in_background PASSED" "$RUNNER_TEMP/macos-tests.log"
       - name: Tests, including Windows' own spell checker (Windows)
         if: runner.os == 'Windows'
         run: |
           # the windowed build prints nothing, so test the same code from source
-          uv run --no-sync pytest -v -rs 2>&1 | tee "$RUNNER_TEMP/windows-spelling.log"
+          uv run --no-sync pytest -n 0 -v -rs 2>&1 | tee "$RUNNER_TEMP/windows-spelling.log"
           # a runner without Windows' English dictionary would skip it, not fail it
           grep -q "test_real_windows_english PASSED" "$RUNNER_TEMP/windows-spelling.log"
       - name: Self-test the build
