@@ -371,6 +371,34 @@ def test_k_hint_stays_after_k_comes_up(vim, app, mac) -> None:
         wait_hidden()
 
 
+@pytest.mark.parametrize("interruption", ["focus", "disable_vim", "shortcut"])
+def test_interrupted_k_does_not_show_a_hint(vim, app, monkeypatch, interruption) -> None:
+    ed = vim.editor
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    ed.setFocus()
+    hints = []
+    monkeypatch.setattr(QToolTip, "showText", lambda _pos, text, *_args: hints.append(text))
+
+    k_down(ed)
+    if interruption == "focus":
+        vim.sidebar.tree.setFocus()
+        assert vim.sidebar.tree.hasFocus()
+        ed.setFocus()
+        assert ed.hasFocus()
+    elif interruption == "disable_vim":
+        ed.set_vim(False)
+        assert not ed.vim_on()
+    else:
+        refresh = vim._actions["refresh_rates"]
+        fired = []
+        refresh.triggered.connect(lambda: fired.append(True))
+        QTest.keySequence(ed, refresh.shortcut())
+        assert fired == [True]
+    k_up(ed)
+    assert hints == []
+
+
 def test_cursor_motion_keeps_the_results_hover_tooltip(vim, app, monkeypatch) -> None:
     ed, results = vim.editor, vim.editor.results
     QTest.keyClicks(ed, "K")
@@ -618,19 +646,56 @@ def test_turning_it_off_gives_the_plain_editor_back(vim, start) -> None:
     assert ed.toPlainText() == "x" + TEXT
 
 
-def test_refresh_rates_key_works_in_every_pane(vim, app) -> None:
-    # Vim's Ctrl+R is redo, and keys the results pane leaves go up to the editor
+def test_refresh_rates_key_in_vim_panes(vim, app) -> None:
     vim.activateWindow()
     assert QTest.qWaitForWindowActive(vim)
     fired = []
-    vim._actions["refresh_rates"].triggered.connect(lambda: fired.append(1))
-    for pane in (vim.editor, vim.editor.results, vim.sidebar.tree):
+    refresh = vim._actions["refresh_rates"]
+    refresh.triggered.connect(lambda: fired.append(QApplication.focusWidget()))
+    panes = [vim.editor, vim.editor.results, vim.sidebar.tree]
+    for pane in panes:
         pane.setFocus()
         pump(app)
         assert pane.hasFocus()
-        QTest.keyClick(pane, Qt.Key.Key_F5)
+        QTest.keySequence(pane, refresh.shortcut())
         pump(app)
-    assert fired == [1, 1, 1]
+    assert fired == panes
+    fired.clear()
+
+    ed = vim.editor
+    ed.setFocus()
+    QTest.keyClicks(ed, "x")
+    assert ed.toPlainText() == TEXT[1:]
+    QTest.keyClicks(ed, "u")
+    assert ed.toPlainText() == TEXT
+    QTest.keyClick(ed, Qt.Key.Key_R, VIM_CTRL)
+    assert ed.toPlainText() == TEXT[1:]
+    assert fired == []
+
+
+@pytest.mark.parametrize(
+    "action_key", ["refresh_rates", "copy_result", "toggle_line_numbers", "toggle_spelling"]
+)
+def test_app_shortcuts_dismiss_cursor_hint(vim, app, action_key) -> None:
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    ed = vim.editor
+    ed.setFocus()
+    if action_key == "toggle_spelling":
+        vim.settings.spell_check = True  # Turn spelling off to skip dictionary discovery.
+    action = vim._actions[action_key]
+    fired = []
+    action.triggered.connect(lambda: fired.append(True))
+
+    try:
+        QTest.keyClicks(ed, "K")
+        assert visible_tooltip() == "$900.00"
+        QTest.keySequence(ed, action.shortcut())
+        assert fired == [True]
+        wait_for(app, lambda: not QToolTip.isVisible())
+    finally:
+        QToolTip.hideText()
+        wait_for(app, lambda: not QToolTip.isVisible())
 
 
 def test_shortcuts_window_lists_vim_keys_only_when_on(vim) -> None:

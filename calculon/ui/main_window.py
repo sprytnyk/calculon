@@ -222,7 +222,7 @@ class MainWindow(QMainWindow):
         self.total_label.clicked.connect(self._copy_total)
         self.rates_label = ClickLabel()
         self.rates_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.rates_label.clicked.connect(self.rates.refresh)
+        self.rates_label.clicked.connect(lambda: self._actions["refresh_rates"].trigger())
         # vim mode: the mode at the far left and unfinished keys at the right, as in vim
         self.vim_mode_label = QLabel()
         self.vim_mode_label.setObjectName("vimMode")
@@ -429,6 +429,7 @@ class MainWindow(QMainWindow):
             else:
                 act.setShortcut(QKeySequence(shortcut))
         act.setCheckable(checkable)
+        act.triggered.connect(self.editor.dismiss_cursor_hint)
         act.triggered.connect(slot)
         menu.addAction(act)
         # Register on a widget as well so shortcuts work with the menu bar hidden.
@@ -571,7 +572,7 @@ class MainWindow(QMainWindow):
             self.show_shortcuts,
             "Ctrl+Shift+K" if mac else "Shift+F1",
         )
-        self._action(m, "refresh_rates", self.rates.refresh, "F5")
+        self._action(m, "refresh_rates", self.rates.refresh, "Ctrl+R" if mac else "F5")
         m.addSeparator()
         about = self._action(m, "about", self.about)
         about.setMenuRole(QAction.MenuRole.AboutRole)

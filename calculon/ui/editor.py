@@ -807,7 +807,7 @@ class SheetEdit(QPlainTextEdit):
     def show_document(self, doc: QTextDocument) -> None:
         if doc is self.document():
             return
-        self._dismiss_cursor_hint()
+        self.dismiss_cursor_hint()
         doc.setDefaultFont(self.font())  # the zoom may have changed while it was away
         self.highlighter.spans = []
         self.highlighter.typing = NO_WORD
@@ -872,6 +872,7 @@ class SheetEdit(QPlainTextEdit):
         if self.vim.enabled != on:
             self.vim.set_enabled(on)
             if not on:
+                self._clear_pending_hint_key()
                 self._clear_vim_insert_start()
                 if self.results.hasFocus():
                     self.setFocus()
@@ -882,23 +883,24 @@ class SheetEdit(QPlainTextEdit):
         event_type = event.type()
         if watched is self.results and event_type == QEvent.Type.ToolTip and self.results.toolTip():
             self._cursor_hint = None
+        if watched is self and event_type == QEvent.Type.FocusOut:
+            self._clear_pending_hint_key()
         if watched is self and isinstance(event, QKeyEvent):
             if event_type == QEvent.Type.KeyRelease and self._k_down is not None:
                 k_key, tooltip = self._k_down
                 if event.key() == k_key and not event.isAutoRepeat():
-                    # On macOS, Qt hides tooltips on any key press or release, so a hint
-                    # shown as K goes down would close as it comes up
+                    # On macOS, Qt hides tooltips on key release before this handler runs.
+                    self._clear_pending_hint_key()
                     self._toggle_cursor_hint(tooltip)
-                    self._k_down = None
                     self._update_typing()
                     return True
             elif (
-                event_type == QEvent.Type.KeyPress
+                event_type in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
                 and event.text() != "K"
                 and not Qt.Key.Key_Shift <= event.key() <= Qt.Key.Key_ScrollLock
             ):
-                # Another key pressed while K is down cancels K
-                self._k_down = self._tooltip_before_k = None
+                # Shortcuts can consume KeyPress after ShortcutOverride.
+                self._clear_pending_hint_key()
         if (
             event_type in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
             and (watched is self or watched is self._completer.popup())
@@ -932,6 +934,7 @@ class SheetEdit(QPlainTextEdit):
         return super().eventFilter(watched, event)
 
     def _vim_mode_changed(self, mode: Mode) -> None:
+        self._clear_pending_hint_key()
         self._clear_vim_insert_start()
         if mode is Mode.INSERT:
             self._track_vim_insert_start()
@@ -961,10 +964,15 @@ class SheetEdit(QPlainTextEdit):
     def _remember_vim_pending(self, text: str) -> None:
         self._vim_pending = text
 
-    def _dismiss_cursor_hint(self) -> None:
+    def dismiss_cursor_hint(self) -> None:
+        """Hide the hint opened by Vim's K."""
         if self._cursor_hint is not None and QToolTip.text() == self._cursor_hint[1]:
             QToolTip.hideText()
         self._cursor_hint = None
+
+    def _clear_pending_hint_key(self) -> None:
+        self._k_down = None
+        self._tooltip_before_k = None
 
     def _toggle_cursor_hint(self, visible_text: str) -> None:
         """Show or hide the hint at the cursor. visible_text is the tooltip that was
@@ -995,6 +1003,7 @@ class SheetEdit(QPlainTextEdit):
     def vim_reset(self) -> None:
         """Another sheet is open: start it in Normal mode, like opening a file in vim."""
         if self.vim_on():
+            self._clear_pending_hint_key()
             self.vim.set_enabled(True)
 
     def vim_accept_search(self, text: str, forward: bool) -> None:
@@ -1167,7 +1176,7 @@ class SheetEdit(QPlainTextEdit):
         if self.vim_on() and self.vim.mode is Mode.INSERT:
             self._track_vim_insert_start()
         if self._cursor_hint is not None and self.textCursor().position() != self._cursor_hint[0]:
-            self._dismiss_cursor_hint()
+            self.dismiss_cursor_hint()
         self._update_typing()
         sel = QTextEdit.ExtraSelection()
         sel.format.setBackground(QColor(self.theme.current_line))

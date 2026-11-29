@@ -985,33 +985,39 @@ def test_focus_mode_brings_the_sidebar_back_as_it_was(window, app, open_window) 
     assert not w.sidebar.isHidden()
 
 
-@pytest.mark.parametrize(
-    ("platform", "help_key", "shortcuts_key", "spelling_key"),
-    [
-        ("darwin", "Ctrl+Shift+H", "Ctrl+Shift+K", "Ctrl+Alt+S"),
-        ("linux", "F1", "Shift+F1", "F7"),
-        ("win32", "F1", "Shift+F1", "F7"),
-    ],
-)
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
 def test_platform_help_shortcuts_and_spelling(
-    window, app, monkeypatch: pytest.MonkeyPatch, platform, help_key, shortcuts_key, spelling_key
+    window, app, monkeypatch: pytest.MonkeyPatch, platform
 ) -> None:
     monkeypatch.setattr(main_window, "sys", SimpleNamespace(platform=platform))
     window.spell_status = Status(library=True, dictionaries={"en-US": "/x/en_US"})
     window._spell = FakeSpell()
     window._spell.sources = window.spell_status.selected()
     window.build_menus()
+    mac = platform == "darwin"
+    help_key = "Ctrl+Shift+H" if mac else "F1"
+    shortcuts_key = "Ctrl+Shift+K" if mac else "Shift+F1"
+    spelling_key = "Ctrl+Alt+S" if mac else "F7"
+    refresh_key = "Ctrl+R" if mac else "F5"
     keys = {
         "help_sheet": help_key,
         "shortcuts": shortcuts_key,
         "toggle_spelling": spelling_key,
+        "refresh_rates": refresh_key,
     }
     for name, key in keys.items():
-        assert window._actions[name].shortcuts() == [QKeySequence(key)]  # no extra aliases
+        assert window._actions[name].shortcuts() == [QKeySequence(key)]
     opened: list[ShortcutsDialog] = []
     monkeypatch.setattr(ShortcutsDialog, "exec", lambda dialog: opened.append(dialog) or 0)
     window.activateWindow()
     assert QTest.qWaitForWindowActive(window)
+    refreshed = []
+    window._actions["refresh_rates"].triggered.connect(lambda: refreshed.append(True))
+    if mac:
+        QTest.keyClick(window.editor, Qt.Key.Key_F5)
+        assert refreshed == []
+    QTest.keySequence(window.editor, QKeySequence(refresh_key))
+    assert refreshed == [True]
     QTest.keySequence(window.editor, QKeySequence(help_key))
     assert window.current[0] == HELP
     QTest.keySequence(window.editor, QKeySequence(shortcuts_key))
@@ -1682,7 +1688,7 @@ def test_shortcuts_work_while_a_menu_is_open(window, app) -> None:
     refresh.triggered.connect(lambda: fired.append(1))
     help_menu.popup(window.mapToGlobal(window.rect().center()))
     pump(app)
-    QTest.keyClick(help_menu, Qt.Key.Key_F5)
+    QTest.keySequence(help_menu, refresh.shortcut())
     pump(app)
     assert fired == [1]
     assert QApplication.activePopupWidget() is None
