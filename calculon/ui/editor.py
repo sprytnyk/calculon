@@ -34,6 +34,7 @@ from PySide6.QtGui import (
     QStandardItem,
     QStandardItemModel,
     QSyntaxHighlighter,
+    QTextBlock,
     QTextCharFormat,
     QTextCursor,
     QTextDocument,
@@ -231,24 +232,22 @@ class ResultsArea(QWidget):
 
     copied = Signal(str)
     resized = Signal(int)
+    reference_rejected = Signal(str)
 
     def __init__(self, editor: SheetEdit):
         super().__init__(editor)
         self.editor = editor
         self.setMouseTracking(True)
         self.hover_block = -1
-        self.flash_block = -1
+        self._selection: QTextCursor | None = None
+        self._answer_before_scroll: int | None = None
         self._drag_x: int | None = None
         self._flash_timer = QTimer(self)
         self._flash_timer.setSingleShot(True)
-        self._flash_timer.timeout.connect(self._end_flash)
+        self._flash_timer.timeout.connect(self.update)
 
     def sizeHint(self) -> QSize:  # noqa: N802
         return QSize(self.editor.results_width, 0)
-
-    def _end_flash(self) -> None:
-        self.flash_block = -1
-        self.update()
 
     def _block_at(self, y: int) -> int:
         block = self.editor.firstVisibleBlock()
@@ -292,36 +291,73 @@ class ResultsArea(QWidget):
         self.update()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        x = int(event.position().x())
-        if event.button() == Qt.MouseButton.LeftButton and self._near_edge(x):
+        self._answer_before_scroll = None
+        position = event.position()
+        x = int(position.x())
+        left_button = event.button() == Qt.MouseButton.LeftButton
+        if left_button and self._near_edge(x):
             self._drag_x = x
             return
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.copy_line(self._block_at(int(event.position().y())))
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if not left_button:
+            return
+        line = self._block_at(int(position.y()))
+        editor = self.editor
+        if not editor.result_text(line):
+            return
+        scrollbar = editor.verticalScrollBar()
+        previous_scroll = scrollbar.value()
+        self._select(editor.document().findBlockByNumber(line))
+        self.copy_selected(return_to_editor=True)
+        if scrollbar.value() != previous_scroll:
+            self._answer_before_scroll = line
 
-    def copy_line(self, n: int) -> None:
-        """Copy line n's answer, flashing it."""
-        text = self.editor.result_text(n)
-        if text:
-            self.flash_block = n
+    def _selected_block(self) -> QTextBlock:
+        if self._selection is not None and self._selection.document() is self.editor.document():
+            return self._selection.block()
+        return self.editor.textCursor().block()
+
+    def _select(self, block: QTextBlock) -> None:
+        self._selection = QTextCursor(block)
+        self._flash_timer.stop()
+        self.update()
+
+    def copy_selected(self, *, return_to_editor: bool = False) -> None:
+        text = self.editor.result_text(self._selected_block().blockNumber())
+        if not text:
+            return
+        self.copied.emit(text)
+        if return_to_editor:
+            self.editor.focus_at_cursor()
+        else:
             self._flash_timer.start(700)
-            self.copied.emit(text)
             self.update()
 
-    def step(self, forward: bool) -> None:
-        """j or k in vim mode, with the focus on the answers. Moves the sheet's cursor to
-        the next or previous line that has an answer."""
+    def insert_selected_reference(self) -> None:
         ed = self.editor
-        block = ed.textCursor().block()
+        line = self._selected_block().blockNumber()
+        if not ed.result_text(line):
+            self.reference_rejected.emit("select_answer_to_reference")
+        elif ed.isReadOnly():
+            self.reference_rejected.emit("reference_read_only")
+        elif ed.insert_reference(line):
+            ed.focus_at_cursor()
+        else:
+            self.reference_rejected.emit("reference_earlier_answer")
+
+    def step(self, forward: bool) -> None:
+        """Move to the next or previous answer with Vim's j or k."""
+        ed = self.editor
+        block = self._selected_block()
         while True:
             block = block.next() if forward else block.previous()
             if not block.isValid():
                 return
             if block.isVisible() and ed.result_text(block.blockNumber()):
                 break
-        cursor = ed.textCursor()
-        cursor.setPosition(block.position())
-        ed.setTextCursor(cursor)
+        self._select(block)
+        if not ed.viewport().rect().contains(ed.cursorRect(self._selection)):
+            ed.verticalScrollBar().setValue(block.firstLineNumber())
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         # Keys stop here. Passed on to the sheet, they would run as vim commands.
@@ -329,21 +365,36 @@ class ResultsArea(QWidget):
         event.accept()
 
     def focusInEvent(self, event) -> None:  # noqa: N802
-        self.update()
+        self._select(self._selected_block())
 
     def focusOutEvent(self, event) -> None:  # noqa: N802
+        if event.reason() not in (
+            Qt.FocusReason.ActiveWindowFocusReason,
+            Qt.FocusReason.PopupFocusReason,
+            Qt.FocusReason.MenuBarFocusReason,
+        ):
+            self.clear_selection()
         self.update()
+
+    def clear_selection(self) -> None:
+        self._selection = None
+        self._answer_before_scroll = None
+        self._flash_timer.stop()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         x = int(event.position().x())
         if event.button() != Qt.MouseButton.LeftButton or self._near_edge(x):
             super().mouseDoubleClickEvent(event)
             return
-        # the first click already copied the answer; the second puts a reference to it
-        # into the line being edited
-        n = self._block_at(int(event.position().y()))
-        if self.editor.result_text(n) and self.editor.insert_reference(n):
-            self.editor.setFocus()
+        # The first click may have scrolled the editor cursor into view.
+        n = self._answer_before_scroll
+        self._answer_before_scroll = None
+        if n is None:
+            n = self._block_at(int(event.position().y()))
+        if self.editor.result_text(n):
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self._select(self.editor.document().findBlockByNumber(n))
+            self.insert_selected_reference()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._drag_x is not None:
@@ -370,8 +421,9 @@ class ResultsArea(QWidget):
         fm = QFontMetrics(font)
         block = ed.firstVisibleBlock()
         offset = ed.contentOffset()
-        current = ed.textCursor().blockNumber()
-        focused = self.hasFocus()  # after vim mode's Ctrl+W l: mark the cursor's line
+        focused = self.hasFocus()
+        current = self._selected_block().blockNumber() if focused else ed.textCursor().blockNumber()
+        flashing = focused and self._flash_timer.isActive()
         pad = 12
         height = fm.height()
         while block.isValid():
@@ -386,12 +438,8 @@ class ResultsArea(QWidget):
                 line = result.lines[n]
                 if line.text:
                     rect = QRect(pad, top, self.width() - 2 * pad, height)
-                    if n == self.flash_block:
-                        painter.fillRect(
-                            QRect(1, top, self.width(), height), QColor(theme.selection)
-                        )
                     color = theme.result_hover if n in (self.hover_block, current) else theme.result
-                    if n == self.flash_block:
+                    if n == current and flashing:
                         color = theme.accent
                     painter.setPen(QColor(color))
                     painter.setFont(bold if line.is_total else font)
@@ -744,6 +792,7 @@ class SheetEdit(QPlainTextEdit):
     def replace_document_text(self, doc: QTextDocument, text: str) -> None:
         if doc is self.document():
             self._completer.popup().hide()
+            self.results.clear_selection()
             self.vim_reset()
         doc.setPlainText(text)
 
@@ -755,6 +804,7 @@ class SheetEdit(QPlainTextEdit):
         self.highlighter.spans = []
         self.highlighter.typing = NO_WORD
         self._last_text = None
+        self.results.clear_selection()
         self.setDocument(doc)
         self._set_tab_width()  # a new document starts with Qt's 80px tabs
         self.highlighter.setDocument(doc)
@@ -815,8 +865,8 @@ class SheetEdit(QPlainTextEdit):
             self.vim.set_enabled(on)
             if not on:
                 self._clear_vim_insert_start()
-        if not on and self.results.hasFocus():
-            self.setFocus()  # only vim mode's keys work in the answers
+                if self.results.hasFocus():
+                    self.setFocus()
         # set_enabled(False) leaves vim's mode as it was, so the label goes here
         self.vim_mode_changed.emit(vim.label(self.vim.mode) if on else "")
 
@@ -1039,6 +1089,10 @@ class SheetEdit(QPlainTextEdit):
 
     def current_result(self) -> str:
         return self.result_text(self.textCursor().blockNumber())
+
+    def focus_at_cursor(self) -> None:
+        self.setFocus()
+        self.ensureCursorVisible()
 
     def text_with_results(self) -> str:
         lines = sheet_text(self.document()).split("\n")

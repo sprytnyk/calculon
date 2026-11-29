@@ -724,6 +724,10 @@ def test_turning_vim_off_in_the_answers_goes_back_to_the_sheet(vim, app) -> None
     vim.settings.vim_mode = False
     vim.apply_settings()
     assert app.focusWidget() is ed
+    QTest.mouseClick(ed.results, Qt.MouseButton.LeftButton, pos=ed.results.rect().center())
+    assert app.focusWidget() is ed.results
+    vim.set_language("uk")
+    assert app.focusWidget() is ed.results
 
 
 def test_ctrl_w_ctrl_l_isnt_the_insert_reference_shortcut(vim, app) -> None:
@@ -1058,16 +1062,65 @@ def test_j_k_and_enter_in_the_answers(vim, app) -> None:
     ed.recalculate()
     ctrl_w(ed, "l")
     QTest.keyClicks(results, "j")  # past the empty line and the comment
-    assert ed.textCursor().blockNumber() == 3
+    assert ed.textCursor().position() == 0
     QTest.keyClicks(results, "j")  # no answer below: stays
-    assert ed.textCursor().blockNumber() == 3
+    QTest.keyClicks(results, "i")  # the editor is above the selected answer
+    assert results.hasFocus()
+    assert vim.message_label.text() == vim.t("reference_earlier_answer")
+    QGuiApplication.clipboard().setText("sentinel")
+    QTest.keyClick(results, Qt.Key.Key_C, APP_CTRL | Qt.KeyboardModifier.ShiftModifier)
+    assert QGuiApplication.clipboard().text() == ed.result_text(3)
+    assert results.hasFocus()
     QTest.keyClick(results, Qt.Key.Key_Return)
     assert QGuiApplication.clipboard().text() == ed.result_text(3)
+    assert ed.hasFocus() and ed.textCursor().position() == 0
+
+    ctrl_w(ed, "l")
+    QTest.keyClicks(results, "j")
     QTest.keyClicks(results, "kx")  # x does nothing here, it's not the sheet
-    assert ed.textCursor().blockNumber() == 0
     QTest.keyClicks(results, "y")
     assert QGuiApplication.clipboard().text() == ed.result_text(0)
+    assert ed.hasFocus() and ed.textCursor().position() == 0
     assert ed.toPlainText() == "rent = $900\n\n// food\nfood = $300"
+
+
+def test_vim_inserts_a_reference_at_the_editor_cursor_across_the_sheet(vim, app) -> None:
+    ed, results = vim.editor, vim.editor.results
+    text = "5\n" + "// detail\n" * 100 + "x = + 2"
+    ed.setPlainText(text)
+    position = text.rindex("+")
+    cursor = ed.textCursor()
+    cursor.setPosition(position)
+    ed.setTextCursor(cursor)
+    ed.recalculate()
+    pump(app)
+    assert ed.firstVisibleBlock().blockNumber() > 0
+
+    ctrl_w(ed, "l")
+    QTest.keyClicks(results, "k")
+    assert ed.firstVisibleBlock().blockNumber() == 0
+    assert ed.textCursor().position() == position
+    QTest.keyClicks(results, "i")
+    assert ed.hasFocus()
+    assert ed.toPlainText() == text[:position] + "line1" + text[position:]
+    assert ed.viewport().rect().contains(ed.cursorRect())
+
+
+def test_clicking_an_answer_returns_to_the_vim_editor(vim, app) -> None:
+    ed, results = vim.editor, vim.editor.results
+    ed.setPlainText("1\n2\n3\n4\n5\n6\n7")
+    ed.recalculate()
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    ed.setFocus()
+    assert ed.textCursor().position() == 0
+    pump(app)
+
+    block = ed.document().findBlockByNumber(6)
+    geo = ed.blockBoundingGeometry(block).translated(ed.contentOffset())
+    QTest.mouseClick(results, Qt.MouseButton.LeftButton, pos=QPoint(20, int(geo.center().y())))
+    assert QGuiApplication.clipboard().text() == ed.result_text(6)
+    assert ed.hasFocus() and ed.textCursor().position() == 0
 
 
 def test_r_replaces_characters_in_the_sheet(vim, app) -> None:

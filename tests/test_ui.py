@@ -1687,6 +1687,38 @@ def test_shortcuts_work_while_a_menu_is_open(window, app) -> None:
     assert QApplication.activePopupWidget() is None
 
 
+def test_editor_shortcuts_follow_focus_while_a_menu_is_open(window, app) -> None:
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    ed = window.editor
+    ed.setPlainText("5\nmonthly =")
+    ed.moveCursor(QTextCursor.MoveOperation.End)
+    window.build_menus()
+    menu = window.menuBar().actions()[1].menu()
+    position = window.mapToGlobal(window.rect().center())
+    shortcut = QKeySequence("Ctrl+T")
+    fired = []
+    window._actions["insert_total"].triggered.connect(lambda: fired.append(1))
+
+    window.sidebar.tree.setFocus()
+    menu.popup(position)
+    pump(app)
+    QTest.keySequence(menu, shortcut)
+    pump(app)
+    menu.close()
+    assert ed.toPlainText() == "5\nmonthly ="
+
+    ed.setFocus()
+    window.menuBar().setFocus(Qt.FocusReason.MenuBarFocusReason)
+    menu.popup(position)
+    pump(app)
+    QTest.keySequence(menu, shortcut)
+    pump(app)
+    assert ed.toPlainText() == "5\nmonthly = total"
+    assert fired == [1]
+    assert QApplication.activePopupWidget() is None
+
+
 def test_autocomplete_lists_variables_first_with_their_kind(window, app) -> None:
     window.new_sheet("")
     ed = window.editor
@@ -1930,27 +1962,64 @@ def test_ctrl_shift_backspace_deletes_to_the_line_start(window, app) -> None:
 
 
 def test_ctrl_t_and_ctrl_l_type_total_and_references(window, app) -> None:
-    acts = {
-        a.shortcut().toString(): a
-        for m in window.menuBar().findChildren(QMenu)
-        for a in m.actions()
-    }
-    window.new_sheet("")
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
     ed = window.editor
+    ed.setFocus()
     ed.setPlainText("$1000\n$200\nmonthly =")
     ed.moveCursor(ed.textCursor().MoveOperation.End)
-    acts["Ctrl+T"].trigger()
+    QTest.keySequence(ed, QKeySequence("Ctrl+T"))
     assert ed.toPlainText().endswith("\nmonthly = total")
+    window.set_focus_mode(True)
+    window.build_menus()
     QTest.keyClick(ed, Qt.Key.Key_Return)
     QTest.keyClicks(ed, "2 *")
-    acts["Ctrl+L"].trigger()  # nothing typed: the answer above
+    QTest.keySequence(ed, QKeySequence("Ctrl+L"))  # nothing typed: the answer above
     QTest.keyClicks(ed, " + 1")
-    acts["Ctrl+L"].trigger()  # a number just typed: that line
+    QTest.keySequence(ed, QKeySequence("Ctrl+L"))  # a number just typed: that line
     assert ed.toPlainText().endswith("\n2 * prev + line1")
     pump(app)
     assert [ed.result_text(n) for n in (2, 3)] == ["$1,200.00", "$3,400.00"]
     ed.undo()
     assert ed.toPlainText().endswith("\n2 * prev + 1")  # one undo step
+
+
+@pytest.mark.parametrize("pane", ["tree", "results"])
+def test_editor_shortcuts_leave_the_sheet_untouched_in_other_panes(window, app, pane) -> None:
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    ed = window.editor
+    ed.setFocus()
+    text = "5\nmonthly ="
+    ed.setPlainText(text)
+    ed.moveCursor(QTextCursor.MoveOperation.End)
+
+    if pane == "tree":
+        target = window.sidebar.tree
+        target.setFocus()
+    else:
+        target = ed.results
+        QTest.mouseClick(target, Qt.MouseButton.LeftButton, pos=target.rect().center())
+    assert target.hasFocus()
+    for shortcut in ("Ctrl+L", "Ctrl+T", "Ctrl+/"):
+        QTest.keySequence(target, QKeySequence(shortcut))
+        assert ed.toPlainText() == text, shortcut
+        assert target.hasFocus()
+
+    menu = window.menuBar().actions()[1].menu()
+    menu.popup(window.mapToGlobal(window.rect().center()))
+    pump(app)
+    keys = ("insert_total", "insert_reference", "toggle_comment")
+    actions = [window._actions[key] for key in keys]
+    assert all(not action.isEnabled() for action in actions)
+    QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(actions[0]).center())
+    menu.close()
+    assert ed.toPlainText() == text
+
+    ed.setFocus()
+    assert all(action.isEnabled() for action in actions)
+    QTest.keySequence(ed, QKeySequence("Ctrl+/"))
+    assert ed.toPlainText() == "5\n// monthly ="
 
 
 def test_insert_words_follow_the_interface_language(window, app) -> None:
@@ -1964,11 +2033,30 @@ def test_insert_words_follow_the_interface_language(window, app) -> None:
     assert ed.toPlainText() == "5\nразом попередній"
 
 
+def test_resizing_results_keeps_the_previous_focus(window, app) -> None:
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    ed = window.editor
+    results = ed.results
+    ed.setFocus()
+    width = ed.results_width
+    edge = QPoint(1, results.height() // 2)
+    QTest.mousePress(results, Qt.MouseButton.LeftButton, pos=edge)
+    QTest.mouseMove(results, edge + QPoint(20, 0))
+    QTest.mouseRelease(results, Qt.MouseButton.LeftButton, pos=edge + QPoint(20, 0))
+    assert ed.results_width != width
+    assert ed.hasFocus()
+    QTest.keyClicks(ed, "5")
+    assert ed.toPlainText() == "5"
+
+
 def test_double_click_an_answer_inserts_a_reference(window, app) -> None:
     window.new_sheet("")
     ed = window.editor
-    ed.setPlainText("$1000\n$200\nx = ")
+    text = "$1000\n$200\n" + "// detail\n" * 100 + "x = "
+    ed.setPlainText(text)
     ed.moveCursor(ed.textCursor().MoveOperation.End)
+    ed.verticalScrollBar().setValue(0)
     pump(app)
 
     def answer(n: int) -> QPoint:
@@ -1976,12 +2064,22 @@ def test_double_click_an_answer_inserts_a_reference(window, app) -> None:
         y = int(geo.translated(ed.contentOffset()).center().y())
         return QPoint(ed.results.width() // 2, y)
 
-    QTest.mouseDClick(ed.results, Qt.MouseButton.LeftButton, pos=answer(1))
+    clicked = answer(1)
+    assert ed.firstVisibleBlock().blockNumber() == 0
+    QTest.mouseClick(ed.results, Qt.MouseButton.LeftButton, pos=clicked)
+    assert QGuiApplication.clipboard().text() == "$200.00"
+    assert ed.hasFocus() and ed.textCursor().position() == len(text)
+    assert ed.firstVisibleBlock().blockNumber() > 0
+    QTest.mouseDClick(ed.results, Qt.MouseButton.LeftButton, pos=clicked)
     assert ed.toPlainText().endswith("\nx = line2")
+    assert ed.hasFocus()
     pump(app)
-    assert ed.result_text(2) == "$200.00"
-    QTest.mouseDClick(ed.results, Qt.MouseButton.LeftButton, pos=answer(2))  # its own line
+    last = ed.blockCount() - 1
+    assert ed.result_text(last) == "$200.00"
+    QTest.mouseDClick(ed.results, Qt.MouseButton.LeftButton, pos=answer(last))  # its own line
     assert ed.toPlainText().endswith("\nx = line2")
+    assert ed.results.hasFocus()
+    assert window.message_label.text() == window.t("reference_earlier_answer")
 
 
 def test_hovering_a_variable_shows_its_value(window, app) -> None:

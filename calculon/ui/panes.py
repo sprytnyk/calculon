@@ -1,7 +1,8 @@
 """Vim mode outside the sheet's text. Ctrl+W h and Ctrl+W l move between the sheet
 list, the sheet and its answers, as between vim's windows. In the list and the answers,
-j and k move and Enter opens or copies. In the sheet, side-vim reads Ctrl+W and calls
-jump through its window hook."""
+j and k move and Enter opens or copies. In the answers, i inserts a reference at
+the sheet cursor. In the sheet, side-vim reads Ctrl+W and calls jump through its
+window hook."""
 
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QFocusEvent, QKeyEvent
@@ -46,7 +47,11 @@ class PaneKeys(QObject):
         if step is None or here is None:
             return
         if 0 <= here + step < len(panes):
-            panes[here + step].setFocus(Qt.FocusReason.OtherFocusReason)
+            target = panes[here + step]
+            if pane is self.editor.results and target is self.editor:
+                self.editor.focus_at_cursor()
+            else:
+                target.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
         kind = event.type()
@@ -176,6 +181,9 @@ class PaneKeys(QObject):
             results.step(forward=token == DOWN)
             return True
         if token in (ENTER, "y"):
-            results.copy_line(self.editor.textCursor().blockNumber())
+            results.copy_selected(return_to_editor=True)
+            return True
+        if token == "i":
+            results.insert_selected_reference()
             return True
         return False

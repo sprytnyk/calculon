@@ -94,6 +94,7 @@ def key_sections() -> list[tuple[str, list[tuple[str, str, str]]]]:
                 ("move", "vim_list_move", "j k"),
                 ("accept", "vim_list_enter", "Enter"),
                 ("copy", "vim_copy_answer", "y"),
+                ("insert_reference", "reference_answer", "i"),
                 ("trash", "vim_list_delete", "d"),
                 ("restore", "vim_list_restore", "r"),
                 ("pin", "vim_list_pin", "p"),

@@ -26,8 +26,8 @@ Most sheets that use [Soulver's syntax](https://documentation.soulver.app/) work
   unit, or plain numbers if there are no units.
 - Start a list item with `1.`, `1)` or `•`. Calculon skips the list marker. It also reads
   line references from Soulver exports, such as `[$1 000,00](line2)`.
-- The results pane shortens large answers, for example to `$386.8M`. Click the answer
-  to copy the full number.
+- The results pane shortens large answers, for example to `$386.8M`. Click an answer
+  to copy the full number and return to where you left off in the sheet.
 - Start a trip with `@from` and add a duration for each stay or leg to see when it ends.
   Use `@to` to see how much time is left before a date. These commands are specific to
   Calculon. Soulver sets the trip's start and end in its interface.

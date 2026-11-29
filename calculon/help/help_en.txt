@@ -128,7 +128,7 @@ average of 36; 42; 19; 81
 
 # Earlier lines
 100
-line130 * 2 // Look for line numbers on the left. Double-click an answer to insert a reference.
+line130 * 2 // Double-click an answer to insert a reference. In the Vim results pane, press i.
 prev + 1 // the answer just above; Ctrl+L types it
 + 10 // an operator at the start continues the answer just above; - does too
 Refund: -5 // anything in front stops that: this is just -5

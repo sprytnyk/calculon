@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
     QLayout,
     QMainWindow,
     QMenu,
+    QMenuBar,
     QMessageBox,
     QPushButton,
     QSizePolicy,
@@ -168,6 +169,8 @@ class MainWindow(QMainWindow):
 
         self.sidebar = Sidebar(self.store, self.t, populate=False)
         self.editor = SheetEdit(self.theme)
+        self._actions: dict[str, QAction] = {}
+        self._editor_focused = False
         self.editor.results_width = self.settings.results_width
         self.banner = QLabel()
         self.banner.setObjectName("banner")
@@ -292,6 +295,9 @@ class MainWindow(QMainWindow):
         self.editor.textChanged.connect(self._text_changed)
         self.editor.evaluated.connect(self._show_total)
         self.editor.copied.connect(self._copy)
+        self.editor.results.reference_rejected.connect(
+            lambda key: self.show_message(self.t(key), 2000)
+        )
         self.editor.results_resized.connect(self._results_resized)
         self.file_watcher = QFileSystemWatcher(self)
         self.file_watcher.fileChanged.connect(self._file_changed)
@@ -322,6 +328,7 @@ class MainWindow(QMainWindow):
         self.spelling_loaded.connect(self._spelling_loaded)
 
         QGuiApplication.styleHints().colorSchemeChanged.connect(self._system_theme_changed)
+        QApplication.instance().focusChanged.connect(self._update_editor_actions)
         self.apply_settings()  # sets the theme first, then builds the menus with its icons
         self._restore_window()
         self._open_initial(sheets)
@@ -400,8 +407,17 @@ class MainWindow(QMainWindow):
         "refresh_rates": "refresh",
     }
 
-    def _action(self, menu, key: str, slot, shortcut=None, checkable: bool = False) -> QAction:
-        act = QAction(self.t(key), self)
+    def _action(
+        self,
+        menu,
+        key: str,
+        slot,
+        shortcut=None,
+        *,
+        checkable: bool = False,
+        editor_only: bool = False,
+    ) -> QAction:
+        act = QAction(self.t(key), menu)
         name = self.ICONS.get(key, key)
         if name in icons.NAMES:
             act.setProperty("icon_name", name)  # the shortcuts window shows it for every item
@@ -416,15 +432,25 @@ class MainWindow(QMainWindow):
         act.setCheckable(checkable)
         act.triggered.connect(slot)
         menu.addAction(act)
+        # Register on a widget as well so shortcuts work with the menu bar hidden.
+        shortcut_owner = self.editor if editor_only else self
+        if editor_only:
+            act.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        shortcut_owner.addAction(act)
         self._actions[key] = act
         return act
 
     def build_menus(self) -> None:
         bar = self.menuBar()
+        menus = [act.menu() for act in bar.actions()]
         bar.clear()
-        for act in self.actions():  # added to the window by the last build, see the end
+        for act in self._actions.values():
             self.removeAction(act)
-        self._actions: dict[str, QAction] = {}
+            self.editor.removeAction(act)
+        self._actions.clear()
+        for menu in menus:
+            if menu is not None:
+                menu.deleteLater()
         standard_key = QKeySequence.StandardKey
         mac = sys.platform == "darwin"
         m = bar.addMenu(self.t("menu_file"))
@@ -450,20 +476,20 @@ class MainWindow(QMainWindow):
 
         m = bar.addMenu(self.t("menu_edit"))
         ed = self.editor
-        self._action(m, "undo", ed.undo, standard_key.Undo)
-        self._action(m, "redo", ed.redo, standard_key.Redo)
+        self._action(m, "undo", ed.undo, standard_key.Undo, editor_only=True)
+        self._action(m, "redo", ed.redo, standard_key.Redo, editor_only=True)
         m.addSeparator()
-        self._action(m, "cut", ed.cut, standard_key.Cut)
-        self._action(m, "copy", ed.copy, standard_key.Copy)
-        self._action(m, "paste", ed.paste, standard_key.Paste)
-        self._action(m, "select_all", ed.selectAll, standard_key.SelectAll)
+        self._action(m, "cut", ed.cut, standard_key.Cut, editor_only=True)
+        self._action(m, "copy", ed.copy, standard_key.Copy, editor_only=True)
+        self._action(m, "paste", ed.paste, standard_key.Paste, editor_only=True)
+        self._action(m, "select_all", ed.selectAll, standard_key.SelectAll, editor_only=True)
         m.addSeparator()
-        self._action(m, "toggle_comment", self._toggle_comment, "Ctrl+/")
+        self._action(m, "toggle_comment", self._toggle_comment, "Ctrl+/", editor_only=True)
         self._action(m, "copy_result", self._copy_current_result, "Ctrl+Shift+C")
         self._action(m, "copy_with_results", self._copy_with_results, "Ctrl+Alt+C")
         m.addSeparator()
-        self._action(m, "insert_total", ed.insert_total, "Ctrl+T")
-        self._action(m, "insert_reference", ed.insert_line_reference, "Ctrl+L")
+        self._action(m, "insert_total", ed.insert_total, "Ctrl+T", editor_only=True)
+        self._action(m, "insert_reference", ed.insert_line_reference, "Ctrl+L", editor_only=True)
         m.addSeparator()
         fb = self.find_bar
         self._action(m, "find_in_sheet", lambda: fb.open(), standard_key.Find)
@@ -483,7 +509,7 @@ class MainWindow(QMainWindow):
         act.setIcon(icons.icon("pin" if self.settings.always_on_top else "unpin"))
         m.addSeparator()
         sub = m.addMenu(icons.icon("theme"), self.t("theme"))
-        group = QActionGroup(self)
+        group = QActionGroup(sub)
         for key in ("dark", "light", "system"):
             act = self._action(
                 sub, f"theme_{key}", lambda _=False, k=key: self.set_theme(k), checkable=True
@@ -491,7 +517,7 @@ class MainWindow(QMainWindow):
             act.setChecked(self.settings.theme == key)
             group.addAction(act)
         sub = m.addMenu(icons.icon("colours"), self.t("colours"))
-        group = QActionGroup(self)
+        group = QActionGroup(sub)
         for key in themes.PALETTES:
             act = self._action(
                 sub, f"colours_{key}", lambda _=False, k=key: self.set_colours(k), checkable=True
@@ -499,9 +525,9 @@ class MainWindow(QMainWindow):
             act.setChecked(self.settings.colours == key)
             group.addAction(act)
         sub = m.addMenu(icons.icon("language"), self.t("language"))
-        group = QActionGroup(self)
+        group = QActionGroup(sub)
         for key, name in LANGUAGES.items():
-            act = QAction(name, self, checkable=True)
+            act = QAction(name, sub, checkable=True)
             act.setChecked(self.settings.language == key)
             act.triggered.connect(lambda _=False, k=key: self.set_language(k))
             group.addAction(act)
@@ -552,8 +578,15 @@ class MainWindow(QMainWindow):
         about.setMenuRole(QAction.MenuRole.AboutRole)
         for menu in bar.findChildren(QMenu):
             menu.installEventFilter(self)
-        # Qt turns off a hidden menu bar's shortcuts. The window keeps them working in focus mode.
-        self.addActions(list(self._actions.values()))
+        self._update_editor_actions()
+
+    def _update_editor_actions(self) -> None:
+        focus = self.focusWidget()
+        # While navigating the menus, use the focus of the pane that opened them.
+        if not isinstance(focus, (QMenu, QMenuBar)):
+            self._editor_focused = focus is self.editor
+        for action in self.editor.actions():
+            action.setEnabled(self._editor_focused)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
         if obj is self.vim_command_bar:
@@ -565,14 +598,20 @@ class MainWindow(QMainWindow):
             # Start the probe after the editor's first paint.
             obj.removeEventFilter(self)
             QTimer.singleShot(0, self, self._start_spelling_probe)
-        # Qt ignores shortcuts while a menu is open.
-        if isinstance(obj, QMenu) and event.type() == QEvent.Type.KeyPress:
+        # Handle shortcuts here so pressing one while a menu is open also closes it.
+        if isinstance(obj, QMenu) and event.type() in (
+            QEvent.Type.ShortcutOverride,
+            QEvent.Type.KeyPress,
+        ):
             assert isinstance(event, QKeyEvent)
             action = self._action_for_key(event)
             if action is not None:
-                while (popup := QApplication.activePopupWidget()) is not None:
-                    popup.close()
-                QTimer.singleShot(0, action, action.trigger)
+                if event.type() == QEvent.Type.ShortcutOverride:
+                    event.accept()
+                else:
+                    while (popup := QApplication.activePopupWidget()) is not None:
+                        popup.close()
+                    QTimer.singleShot(0, action, action.trigger)
                 return True
         return super().eventFilter(obj, event)
 
@@ -583,13 +622,12 @@ class MainWindow(QMainWindow):
         if not (mods & (chord | Qt.KeyboardModifier.MetaModifier) or function_key):
             return None  # plain letters pick menu items by their underlined letter
         pressed = QKeySequence(event.keyCombination())
-        for menu in self.menuBar().findChildren(QMenu):
-            for action in menu.actions():
-                if action.isEnabled() and any(
-                    key.matches(pressed) == QKeySequence.SequenceMatch.ExactMatch
-                    for key in action.shortcuts()
-                ):
-                    return action
+        for action in self._actions.values():
+            if action.isEnabled() and any(
+                key.matches(pressed) == QKeySequence.SequenceMatch.ExactMatch
+                for key in action.shortcuts()
+            ):
+                return action
         return None
 
     def apply_settings(self) -> None:
@@ -1486,6 +1524,10 @@ class MainWindow(QMainWindow):
         self.show_message(self.t("copied", text=text), 2000)
 
     def _copy_current_result(self) -> None:
+        results = self.editor.results
+        if results.hasFocus():
+            results.copy_selected()
+            return
         text = self.editor.current_result()
         if text:
             self._copy(text)
