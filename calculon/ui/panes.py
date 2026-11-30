@@ -41,7 +41,9 @@ class PaneKeys(QObject):
         """Ctrl+W and key, pressed in pane: h goes to the pane on the left, l to the
         one on the right. Other keys, and a step past the last pane, do nothing."""
         panes: list[QWidget] = [self.sidebar.tree] if self.sidebar.isVisible() else []
-        panes += [self.editor, self.editor.results]
+        panes.append(self.editor)
+        if self.editor.results.isVisible():
+            panes.append(self.editor.results)
         step = STEPS.get(key)
         here = next((i for i, widget in enumerate(panes) if widget is pane), None)
         if step is None or here is None:

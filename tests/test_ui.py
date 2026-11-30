@@ -62,7 +62,7 @@ from calculon.settings import Settings, open_settings
 from calculon.spelling import SpellChecker, Status, probe
 from calculon.storage import SheetStore
 from calculon.translations import tr
-from calculon.ui import directory_dialog, icons, main_window, settings_dialog
+from calculon.ui import directory_dialog, editor, icons, main_window, settings_dialog
 from calculon.ui import theme as themes
 from calculon.ui.about_dialog import AboutDialog
 from calculon.ui.editor import KIND_ROLE, SheetScrollBar, fit_menu, sheet_text
@@ -985,6 +985,111 @@ def test_focus_mode_brings_the_sidebar_back_as_it_was(window, app, open_window) 
     assert not w.sidebar.isHidden()
 
 
+def test_plain_mode_pauses_calculations_and_keeps_editing(
+    window, app, tmp_path, monkeypatch
+) -> None:
+    text = "2 + 3\nteh $1..23\n"
+    spell_window(window, app, text, tmp_path)
+    ed = window.editor
+    doc = ed.document()
+    assert ed.result_text(0) == "5"
+    assert underlined(ed, 1) == ["teh"]
+    assert ed.hint_at(line_pos(ed, 1, 6))
+    results_width = ed.viewportMargins().right()
+
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    ed.results.setFocus()
+    assert ed.results.hasFocus()
+    shortcut = QKeySequence("Ctrl+Shift+P")
+    QTest.keySequence(ed.results, shortcut)
+    assert window._actions["plain_mode"].isChecked()
+    assert ed.hasFocus()
+    assert ed.results.isHidden()
+    assert ed.viewportMargins().right() == 0
+    assert window.sidebar.isVisible()
+    assert window.total_label.isHidden()
+    assert window.rates_label.isHidden()
+    assert not doc.firstBlock().layout().formats()
+    assert underlined(ed, 1) == ["teh"]
+    assert not ed.hint_at(line_pos(ed, 1, 6))
+    window.pane_keys.jump(ed, "l")
+    assert ed.hasFocus()
+
+    evaluated_texts = []
+    evaluate = editor.evaluate_sheet
+
+    def record_evaluation(text, *args):
+        evaluated_texts.append(text)
+        return evaluate(text, *args)
+
+    monkeypatch.setattr(editor, "evaluate_sheet", record_evaluation)
+    ed.moveCursor(QTextCursor.MoveOperation.End)
+    QTest.keyClicks(ed, "mo")
+    assert not ed._completer.popup().isVisible()
+    for key in ("Ctrl+T", "Ctrl+L", "Ctrl+/"):
+        QTest.keySequence(ed, QKeySequence(key))
+    assert sheet_text(doc) == text + "mo"
+    assert "Insert Line Reference" not in menu_rows(ed.context_menu(line_pos(ed, 2)))
+    ed.undo()
+    added_line = "4 + 5"
+    ed.insertPlainText(added_line)
+    edited_text = text + added_line
+    window.rates.changed.emit()
+    QTest.keySequence(ed, QKeySequence(QKeySequence.StandardKey.Save))
+    pump(app)
+    assert window.store.read(window.current[1]) == edited_text
+    assert window.total_label.isHidden()
+    assert ed.result is None
+    assert evaluated_texts == []
+
+    cursor = ed.textCursor().position()
+    QTest.keySequence(ed, shortcut)
+    assert not window._actions["plain_mode"].isChecked()
+    assert ed.document() is doc
+    assert ed.textCursor().position() == cursor
+    assert evaluated_texts == [edited_text]
+    assert ed.result_text(2) == "9"
+    assert ed.results.isVisible()
+    assert ed.viewportMargins().right() == results_width
+    assert window._actions["insert_total"].isEnabled()
+    assert ed.hint_at(line_pos(ed, 1, 6))
+    assert underlined(ed, 1) == ["teh"]
+    ed.undo()
+    assert sheet_text(doc) == text
+
+
+def test_plain_mode_survives_restart_and_works_with_focus_mode(
+    window, open_window, monkeypatch
+) -> None:
+    window.set_plain_mode(True)
+    window.set_focus_mode(True)
+    window.close()
+
+    def unexpected_evaluation(*args):
+        pytest.fail("Plain Mode evaluated a sheet")
+
+    with monkeypatch.context() as no_calculation:
+        no_calculation.setattr(editor, "evaluate_sheet", unexpected_evaluation)
+        reopened = open_window(show=False)
+        assert reopened._actions["plain_mode"].isChecked()
+        assert reopened._actions["focus_mode"].isChecked()
+        assert reopened.sidebar.isHidden() and reopened.editor.results.isHidden()
+        reopened.open_help()
+        assert reopened.current[0] == HELP and reopened.editor.isReadOnly()
+        assert reopened.editor.result is None
+
+    reopened.set_focus_mode(False)
+    assert not reopened.sidebar.isHidden() and not reopened.menuBar().isHidden()
+    assert reopened.rates_label.isHidden()
+    reopened.set_focus_mode(True)
+    reopened.set_plain_mode(False)
+    assert reopened.menuBar().isHidden() and reopened.rates_label.isHidden()
+    assert not reopened.editor.results.isHidden() and reopened.editor.result is not None
+    reopened.set_focus_mode(False)
+    assert not reopened.rates_label.isHidden()
+
+
 @pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
 def test_platform_help_shortcuts_and_spelling(
     window, app, monkeypatch: pytest.MonkeyPatch, platform
@@ -1041,6 +1146,44 @@ def test_shortcuts_dialog_lists_menu_and_sidebar_keys(window) -> None:
     mac = sys.platform == "darwin"
     assert rows["Help Sheet"] == key_text("Ctrl+Shift+H" if mac else "F1")
     assert rows["Keyboard Shortcuts"] == key_text("Ctrl+Shift+K" if mac else "Shift+F1")
+
+
+def test_shortcuts_dialog_hides_calculator_tips_in_plain_mode(window, monkeypatch) -> None:
+    window.settings.vim_mode = True
+    window.apply_settings()
+    opened = []
+
+    def read_dialog(dialog):
+        opened.append(dict(dialog.rows()))
+        dialog.deleteLater()
+        return 0
+
+    monkeypatch.setattr(ShortcutsDialog, "exec", read_dialog)
+    action = window._actions["shortcuts"]
+    window.set_plain_mode(True)
+    action.trigger()
+    window.set_plain_mode(False)
+    action.trigger()
+
+    plain, calculator = opened
+    calculator_tips = {
+        window.t(key)
+        for key in (
+            "shortcuts_autocomplete",
+            "reference_answer",
+            "vim_copy_answer",
+            "vim_hint",
+            "vim_panes",
+            "vim_list_move",
+            "vim_list_enter",
+        )
+    }
+    assert calculator_tips.isdisjoint(plain)
+    assert calculator_tips <= calculator.keys()
+    assert window.t("vim_spell_suggest") in plain
+    assert window.t("vim_panes_plain") in plain
+    assert window.t("vim_list_move_plain") in plain
+    assert window.t("vim_list_enter_plain") in plain
 
 
 def test_find_next_and_previous_have_no_extra_shortcuts(window) -> None:
@@ -2090,6 +2233,24 @@ def test_resizing_results_keeps_the_previous_focus(window, app) -> None:
     assert ed.toPlainText() == "5"
 
 
+def test_hiding_results_finishes_the_resize(window) -> None:
+    ed = window.editor
+    results = ed.results
+    button = Qt.MouseButton.LeftButton
+    edge = QPoint(1, results.height() // 2)
+    QTest.mousePress(results, button, pos=edge)
+    QTest.mouseMove(results, edge + QPoint(20, 0))
+    width = ed.results_width
+    assert width != window.settings.results_width
+
+    window.set_plain_mode(True)
+    QTest.mouseRelease(ed.viewport(), button, pos=QPoint(25, 10))
+    window.set_plain_mode(False)
+    QTest.mouseMove(results, edge + QPoint(40, 0))
+    assert ed.results_width == width
+    assert window.settings.results_width == width
+
+
 def test_double_click_an_answer_inserts_a_reference(window, app) -> None:
     window.new_sheet("")
     ed = window.editor
@@ -2187,8 +2348,19 @@ def test_spelling_underlines_prose_only(window, app, tmp_path: Path) -> None:
     assert underlined(ed, 0) == []  # a variable name is the user's to choose
     assert underlined(ed, 1) == ["rnet", "оредна"]  # label and comment; teh is the variable
     assert underlined(ed, 2) == ["teh"]  # heading
+    ed.moveCursor(QTextCursor.MoveOperation.End)
+    ed.insertPlainText("\nrnet = 5")
+    ed.moveCursor(QTextCursor.MoveOperation.Start)
+    ed.highlighter.rehighlightBlock(ed.document().lastBlock())
+    assert underlined(ed, 4) == []  # The editor hasn't calculated the new line yet.
+    ed.recalculate()
+    assert underlined(ed, 4) == []
+    window.set_plain_mode(True)
+    assert underlined(ed, 4) == ["rnet"]
+    window.set_plain_mode(False)
+    assert underlined(ed, 4) == []
     ed.set_spell_checker(None)
-    assert all(underlined(ed, n) == [] for n in range(4))
+    assert all(underlined(ed, n) == [] for n in range(5))
 
 
 @pytest.mark.parametrize("palette", ["glacier", "ember"])

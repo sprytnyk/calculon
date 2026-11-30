@@ -57,6 +57,7 @@ class Settings:
     font_size: int = 14
     ligatures: bool = True
     line_numbers: bool = True
+    plain_mode: bool = False
     always_on_top: bool = False
     spell_check: bool = False  # needs the system's spell checker, see calculon/spelling.py
     spell_english: str = AUTOMATIC_SPELLING

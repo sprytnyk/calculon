@@ -44,7 +44,7 @@ def menu_shortcuts(bar: QMenuBar) -> list[tuple[str, list[tuple[QAction, str]]]]
 type Section = tuple[str, list[tuple[str, str, str]]]
 
 
-def shortcut_sections(bar: QMenuBar, tr) -> list[Section]:
+def shortcut_sections(bar: QMenuBar, tr, *, plain_mode: bool) -> list[Section]:
     """(section title, [(icon name, action, keys)]) for the app's own keys, each with an icon."""
     sections = [
         (
@@ -57,7 +57,7 @@ def shortcut_sections(bar: QMenuBar, tr) -> list[Section]:
         for title, rows in menu_shortcuts(bar)
     ]
     line_keys = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
-    sections += [
+    sections.append(
         (
             tr("shortcuts_sidebar"),
             [
@@ -65,23 +65,28 @@ def shortcut_sections(bar: QMenuBar, tr) -> list[Section]:
                 ("rename", tr("rename"), key_text(Qt.Key.Key_F2)),
                 ("trash", tr("move_to_trash"), key_text(QKeySequence.StandardKey.Delete)),
             ],
+        )
+    )
+    editing = [
+        (
+            "delete_back",
+            tr("delete_line_start"),
+            key_text(line_keys | Qt.Key.Key_Backspace),
         ),
         (
-            tr("shortcuts_editor"),
-            [
-                (
-                    "delete_back",
-                    tr("delete_line_start"),
-                    key_text(line_keys | Qt.Key.Key_Backspace),
-                ),
-                (
-                    "delete_forward",
-                    tr("delete_line_end"),
-                    key_text(line_keys | Qt.Key.Key_Delete),
-                ),
-                ("insert_reference", tr("reference_answer"), tr("double_click_answer")),
-            ],
+            "delete_forward",
+            tr("delete_line_end"),
+            key_text(line_keys | Qt.Key.Key_Delete),
         ),
+    ]
+    editor_title = tr("shortcuts_editor")
+    if plain_mode:
+        return [*sections, (editor_title, editing)]
+
+    editing.append(("insert_reference", tr("reference_answer"), tr("double_click_answer")))
+    return [
+        *sections,
+        (editor_title, editing),
         (
             tr("shortcuts_autocomplete"),
             [
@@ -94,23 +99,32 @@ def shortcut_sections(bar: QMenuBar, tr) -> list[Section]:
             ],
         ),
     ]
-    return sections
 
 
-def shortcut_parts(bar: QMenuBar, tr, vim: bool) -> list[tuple[str, list[Section]]]:
+def shortcut_parts(
+    bar: QMenuBar, tr, vim: bool, *, plain_mode: bool
+) -> list[tuple[str, list[Section]]]:
     """(part title, sections) for the general keys, then for vim's keys if vim mode is on."""
-    parts = [(tr("shortcuts_general"), shortcut_sections(bar, tr))]
+    parts = [(tr("shortcuts_general"), shortcut_sections(bar, tr, plain_mode=plain_mode))]
     if vim:
         vim_part = [
             (tr(title), [(icon, tr(name), keys) for icon, name, keys in rows])
-            for title, rows in vim_sections()
+            for title, rows in vim_sections(plain_mode=plain_mode)
         ]
         parts.append((tr("shortcuts_vim"), vim_part))
     return parts
 
 
 class ShortcutsDialog(QDialog):
-    def __init__(self, bar: QMenuBar, tr, parent: QWidget | None = None, vim: bool = False):
+    def __init__(
+        self,
+        bar: QMenuBar,
+        tr,
+        parent: QWidget | None = None,
+        vim: bool = False,
+        *,
+        plain_mode: bool = False,
+    ):
         super().__init__(parent)
         self.setWindowTitle(tr("shortcuts"))
         self.setWindowIcon(icons.icon("shortcuts"))
@@ -144,7 +158,7 @@ class ShortcutsDialog(QDialog):
         bold.setBold(True)
         large = QFont(bold)
         large.setPointSizeF(bold.pointSizeF() * 1.25)
-        parts = shortcut_parts(bar, tr, vim)
+        parts = shortcut_parts(bar, tr, vim, plain_mode=plain_mode)
         for part, sections in parts:
             if len(parts) > 1:  # show part titles only when there are two parts
                 self._heading(part, large, 48)

@@ -34,9 +34,15 @@ def previous_word_width(text: str) -> int:
     return utf16_len(text[start:])
 
 
-def key_sections() -> list[tuple[str, list[tuple[str, str, str]]]]:
+def key_sections(*, plain_mode: bool = False) -> list[tuple[str, list[tuple[str, str, str]]]]:
     """(section translation key, [(icon, translation key, keys)]) for the shortcuts window.
     It lists the keys side-vim supports, in groups like the app's own shortcuts."""
+    hints = [] if plain_mode else [("search", "vim_hint", "K")]
+    answer_keys = (
+        []
+        if plain_mode
+        else [("copy", "vim_copy_answer", "y"), ("insert_reference", "reference_answer", "i")]
+    )
     return [
         (
             "shortcuts_vim_move",
@@ -72,9 +78,9 @@ def key_sections() -> list[tuple[str, list[tuple[str, str, str]]]]:
             ],
         ),
         (
-            "shortcuts_vim_spelling",
+            "tab_spelling" if plain_mode else "shortcuts_vim_spelling",
             [
-                ("search", "vim_hint", "K"),
+                *hints,
                 ("spell_add", "vim_spell_next", "]s [s"),
                 ("spell_add", "vim_spell_suggest", "z="),
                 ("spell_add", "vim_spell_add", "zg, zG"),
@@ -85,16 +91,19 @@ def key_sections() -> list[tuple[str, list[tuple[str, str, str]]]]:
             [
                 ("sheet", "vim_save", ":w, :wq, :q"),
                 ("sheet", "vim_sheet_history", f"{ctrl('O')}, {ctrl('I')}"),
-                ("sidebar", "vim_panes", f"{ctrl('W')} h, {ctrl('W')} l"),
+                (
+                    "sidebar",
+                    "vim_panes_plain" if plain_mode else "vim_panes",
+                    f"{ctrl('W')} h, {ctrl('W')} l",
+                ),
             ],
         ),
         (
-            "shortcuts_vim_lists",
+            "shortcuts_sidebar" if plain_mode else "shortcuts_vim_lists",
             [
-                ("move", "vim_list_move", "j k"),
-                ("accept", "vim_list_enter", "Enter"),
-                ("copy", "vim_copy_answer", "y"),
-                ("insert_reference", "reference_answer", "i"),
+                ("move", "vim_list_move_plain" if plain_mode else "vim_list_move", "j k"),
+                ("accept", "vim_list_enter_plain" if plain_mode else "vim_list_enter", "Enter"),
+                *answer_keys,
                 ("trash", "vim_list_delete", "d"),
                 ("restore", "vim_list_restore", "r"),
                 ("pin", "vim_list_pin", "p"),

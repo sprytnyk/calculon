@@ -45,6 +45,11 @@ Most sheets that use [Soulver's syntax](https://documentation.soulver.app/) work
 - Use Focus Mode in the View menu to hide the sidebar, menu bar and rates date.
   The macOS menu bar remains at the top of the screen. The View menu also has
   Always on Top.
+- Use Plain Mode in the View menu to pause calculations, hide answers and formula
+  highlighting, and turn off autocomplete. With spell check on, Calculon checks formulas as
+  text. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> to switch modes, or
+  <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> on macOS. Turn Plain Mode off to calculate
+  the sheet again.
 - Turn on Vim mode in Settings to use Normal, Insert and Visual modes. Calculon uses
   [side-vim](https://github.com/sprytnyk/side-vim).
 

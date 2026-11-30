@@ -12,6 +12,7 @@ from PySide6.QtCore import (
     QPoint,
     QRect,
     QRectF,
+    QSignalBlocker,
     QSize,
     Qt,
     QTimer,
@@ -25,6 +26,7 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QGuiApplication,
+    QHideEvent,
     QInputMethodEvent,
     QKeyEvent,
     QKeySequence,
@@ -153,9 +155,10 @@ class NumberedMenu(QMenu):
 
 
 class Highlighter(QSyntaxHighlighter):
-    def __init__(self, parent: QObject, theme: Theme):
+    def __init__(self, editor: SheetEdit, theme: Theme):
         # parented to the editor, not a document: documents come and go with sheets
-        super().__init__(parent)
+        super().__init__(editor)
+        self.editor = editor
         self.spans: list[list[tuple[int, int, str]]] = []
         self.check: Callable[[str], bool] | None = None  # set while spell check is on
         self.typing: tuple[int, int] = NO_WORD  # (block, start) of the word being typed
@@ -196,39 +199,44 @@ class Highlighter(QSyntaxHighlighter):
         return misspelled(text, self.check, skip)
 
     def highlightBlock(self, text: str) -> None:  # noqa: N802 - Qt name
-        n = self.currentBlock().blockNumber()
-        if n >= len(self.spans):
+        block_number = self.currentBlock().blockNumber()
+        spans = self.spans[block_number] if block_number < len(self.spans) else None
+        if spans is None and (self.check is None or not self.editor.plain_mode):
             return
-        spans = self.spans[n]
         offsets = text_offsets(text)
-        for start, end, cls in spans:
-            f = self.formats.get(cls)
-            if f is not None and start < len(text):
-                self.setFormat(offsets[start], offsets[min(end, len(text))] - offsets[start], f)
-        # Font ligatures (<=, ->, >=, ===) only form when the whole run of symbols has one
-        # format, so give each run outside comments the operator colour from end to end.
-        comments = [(a, b) for a, b, cls in spans if cls == "comment"]
-        for m in SYMBOL_RUN.finditer(text):
-            if not any(a <= m.start() and m.end() <= b for a, b in comments):
-                start, end = offsets[m.start()], offsets[m.end()]
-                self.setFormat(start, end - start, self.formats["operator"])
-        for start, end, cls in spans:
-            if cls in INPUT_WARNINGS and start < len(text):
-                self.setFormat(
-                    offsets[start],
-                    offsets[min(end, len(text))] - offsets[start],
-                    self._warning_format,
-                )
+        if spans is not None:
+            self._highlight_calculation(text, spans, offsets)
         # a wavy line under misspelled words, on top of their colour; not under the word
         # still being typed
-        for start, end in self.misspelled(n, text):
-            if (n, start) == self.typing:
+        for start, end in self.misspelled(block_number, text):
+            if (block_number, start) == self.typing:
                 continue
             start, end = offsets[start], offsets[end]
-            f = self.format(start)
-            f.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
-            f.setUnderlineColor(self.misspelled_color)
-            self.setFormat(start, end - start, f)
+            char_format = self.format(start)
+            char_format.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
+            char_format.setUnderlineColor(self.misspelled_color)
+            self.setFormat(start, end - start, char_format)
+
+    def _highlight_calculation(
+        self, text: str, spans: list[tuple[int, int, str]], offsets: range | list[int]
+    ) -> None:
+        for start, end, kind in spans:
+            char_format = self.formats.get(kind)
+            if char_format is not None and start < len(text):
+                left, right = offsets[start], offsets[min(end, len(text))]
+                self.setFormat(left, right - left, char_format)
+        # Use one format for each run of operators outside comments so ligatures
+        # like <= and -> work.
+        comments = [(start, end) for start, end, kind in spans if kind == "comment"]
+        for match in SYMBOL_RUN.finditer(text):
+            start, end = match.span()
+            if not any(left <= start and end <= right for left, right in comments):
+                left, right = offsets[start], offsets[end]
+                self.setFormat(left, right - left, self.formats["operator"])
+        for start, end, kind in spans:
+            if kind in INPUT_WARNINGS and start < len(text):
+                left, right = offsets[start], offsets[min(end, len(text))]
+                self.setFormat(left, right - left, self._warning_format)
 
 
 class ResultsArea(QWidget):
@@ -401,6 +409,13 @@ class ResultsArea(QWidget):
             self.insert_selected_reference()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._finish_resize()
+
+    def hideEvent(self, event: QHideEvent) -> None:  # noqa: N802
+        self._finish_resize()
+        super().hideEvent(event)
+
+    def _finish_resize(self) -> None:
         if self._drag_x is not None:
             self._drag_x = None
             self.resized.emit(self.editor.results_width)
@@ -711,9 +726,10 @@ class SheetEdit(QPlainTextEdit):
     vim_sheet_history = Signal(bool)  # Ctrl+I (forward) or Ctrl+O (back)
     vim_window = Signal(str)  # the key after Ctrl+W, like "h"
 
-    def __init__(self, theme: Theme, parent: QWidget | None = None):
+    def __init__(self, theme: Theme, parent: QWidget | None = None, *, plain_mode: bool = False):
         super().__init__(parent)
         self.theme = theme
+        self.plain_mode = plain_mode
         self.rates = RateTable()
         self.config = Config()
         self.opts = FormatOptions()
@@ -742,6 +758,7 @@ class SheetEdit(QPlainTextEdit):
         self._needle = ""
         self._matches: list[QTextCursor] = []
         self.results = ResultsArea(self)
+        self.results.setHidden(plain_mode)
         self.results.copied.connect(self.copied)
         self.results.resized.connect(self.results_resized)
         self.gutter = LineNumbers(self)
@@ -1055,6 +1072,30 @@ class SheetEdit(QPlainTextEdit):
         self._last_text = None
         self.recalculate()
 
+    def set_plain_mode(self, on: bool) -> None:
+        if on == self.plain_mode:
+            return
+        self.plain_mode = on
+        if on:
+            if self.results.hasFocus():
+                self.setFocus()
+            self._timer.stop()
+            self._completer.popup().hide()
+            QToolTip.hideText()
+            self.dismiss_cursor_hint()
+            self.results.clear_selection()
+            self.result = None
+            self.results.refresh_tooltip()
+            self._last_text = None
+            self._variables = []
+            self.highlighter.spans.clear()
+            with QSignalBlocker(self):
+                self.highlighter.rehighlight()
+        self.results.setHidden(on)
+        self._update_margins()
+        if not on:
+            self.recalculate()
+
     def set_results_width(self, width: int) -> None:
         width = max(MIN_RESULTS_WIDTH, min(width, max(MIN_RESULTS_WIDTH, self.width() // 2 or 600)))
         self.results_width = width
@@ -1067,7 +1108,8 @@ class SheetEdit(QPlainTextEdit):
 
     def _update_margins(self) -> None:
         left = self.gutter.width_needed() if self.show_line_numbers else 0
-        self.setViewportMargins(left, 0, self.results_width, 0)
+        right = 0 if self.plain_mode else self.results_width
+        self.setViewportMargins(left, 0, right, 0)
         self._place_results()
 
     def setFont(self, font: QFont) -> None:  # noqa: N802
@@ -1082,12 +1124,16 @@ class SheetEdit(QPlainTextEdit):
         self.setTabStopDistance(QFontMetrics(self.font()).horizontalAdvance(" ") * 4)
 
     def _schedule(self) -> None:
+        if self.plain_mode:
+            return
         # long sheets: wait for a pause in typing so keystrokes never lag
         blocks = self.document().blockCount()
         self._timer.setInterval(0 if blocks < 150 else min(250, blocks // 2))
         self._timer.start()
 
     def recalculate(self) -> None:
+        if self.plain_mode:
+            return
         text = sheet_text(self.document())
         if text == self._last_text:
             return
@@ -1150,7 +1196,10 @@ class SheetEdit(QPlainTextEdit):
 
     def _place_results(self) -> None:
         vr = self.viewport().geometry()
-        self.results.setGeometry(QRect(vr.right() + 1, vr.top(), self.results_width, vr.height()))
+        if not self.plain_mode:
+            self.results.setGeometry(
+                QRect(vr.right() + 1, vr.top(), self.results_width, vr.height())
+            )
         if hasattr(self, "gutter"):
             left = self.gutter.width_needed() if self.show_line_numbers else 0
             self.gutter.setGeometry(QRect(vr.left() - left, vr.top(), left, vr.height()))
@@ -1510,16 +1559,18 @@ class SheetEdit(QPlainTextEdit):
         if word is not None:
             self.add_spelling(menu, word)
         state = self._menu_state()
+        read_only = self.isReadOnly()
         for group in EDIT_MENU:
-            keys = [
-                k
-                for k in group
-                if k in self.menu_actions and (not self.isReadOnly() or k in READ_ONLY_MENU)
+            sources = [
+                (key, source)
+                for key in group
+                if (source := self.menu_actions.get(key)) is not None
+                and source.isVisible()
+                and (not read_only or key in READ_ONLY_MENU)
             ]
-            if keys and not menu.isEmpty():
+            if sources and not menu.isEmpty():
                 menu.addSeparator()
-            for key in keys:
-                source = self.menu_actions[key]
+            for key, source in sources:
                 # the text after a tab shows as the shortcut, without claiming the key
                 shortcut = source.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
                 text = f"{source.text()}\t{shortcut}" if shortcut else source.text()
@@ -1645,7 +1696,7 @@ class SheetEdit(QPlainTextEdit):
             self._complete_after_input(text)
 
     def _complete_after_input(self, text: str) -> None:
-        if self.isReadOnly():
+        if self.plain_mode or self.isReadOnly():
             return
         popup = self._completer.popup()
         if not (text.isalnum() or text == "_"):

@@ -167,7 +167,7 @@ class MainWindow(QMainWindow):
         self.rates.status_changed.connect(self._update_rates_label)
 
         self.sidebar = Sidebar(self.store, self.t, populate=False)
-        self.editor = SheetEdit(self.theme)
+        self.editor = SheetEdit(self.theme, plain_mode=self.settings.plain_mode)
         self._actions: dict[str, QAction] = {}
         self._editor_focused = False
         self.editor.results_width = self.settings.results_width
@@ -400,11 +400,20 @@ class MainWindow(QMainWindow):
         "find": "sheet",
         "toggle_sidebar": "sidebar",
         "focus_mode": "focus",
+        "plain_mode": "type",
         "toggle_line_numbers": "line_numbers",
         "toggle_spelling": "spell_add",
         "help_sheet": "help",
         "refresh_rates": "refresh",
     }
+    CALCULATOR_ACTIONS = (
+        "toggle_comment",
+        "copy_result",
+        "copy_with_results",
+        "insert_total",
+        "insert_reference",
+        "refresh_rates",
+    )
 
     def _action(
         self,
@@ -549,6 +558,8 @@ class MainWindow(QMainWindow):
         self.sidebar_button.setToolTip(f"{self.t('shortcuts_sidebar')} ({keys})")
         act = self._action(m, "focus_mode", self.set_focus_mode, "Ctrl+Shift+F", checkable=True)
         act.setChecked(self._focus)
+        act = self._action(m, "plain_mode", self.set_plain_mode, "Ctrl+Shift+P", checkable=True)
+        act.setChecked(self.settings.plain_mode)
         act = self._action(
             m, "toggle_line_numbers", self._toggle_line_numbers, "Ctrl+Shift+L", checkable=True
         )
@@ -578,6 +589,14 @@ class MainWindow(QMainWindow):
         about.setMenuRole(QAction.MenuRole.AboutRole)
         for menu in bar.findChildren(QMenu):
             menu.installEventFilter(self)
+        self._update_calculator_actions()
+
+    def _update_calculator_actions(self) -> None:
+        visible = not self.settings.plain_mode
+        for key in self.CALCULATOR_ACTIONS:
+            action = self._actions[key]
+            action.setVisible(visible)
+            action.setEnabled(visible)
         self._update_editor_actions()
 
     def _update_editor_actions(self) -> None:
@@ -586,7 +605,7 @@ class MainWindow(QMainWindow):
         if not isinstance(focus, (QMenu, QMenuBar)):
             self._editor_focused = focus is self.editor
         for action in self.editor.actions():
-            action.setEnabled(self._editor_focused)
+            action.setEnabled(self._editor_focused and action.isVisible())
 
     def event(self, event: QEvent) -> bool:
         if event.type() == QEvent.Type.WindowActivate:
@@ -812,8 +831,21 @@ class MainWindow(QMainWindow):
             self.set_sidebar_visible(self._sidebar_before_focus)
         self._focus = on
         self.menuBar().setHidden(on)
-        self.rates_label.setHidden(on)
+        self._update_calculator_status()
         self._actions["focus_mode"].setChecked(on)
+
+    def set_plain_mode(self, on: bool) -> None:
+        self.settings.plain_mode = on
+        self.settings.save()
+        self.editor.set_plain_mode(on)
+        self._actions["plain_mode"].setChecked(on)
+        self._update_calculator_actions()
+        self._update_calculator_status()
+
+    def _update_calculator_status(self) -> None:
+        plain = self.settings.plain_mode
+        self.total_label.setVisible(not plain and self.message_label.isHidden())
+        self.rates_label.setVisible(not plain and not self._focus)
 
     def _toggle_always_on_top(self) -> None:
         self.settings.always_on_top = not self.settings.always_on_top
@@ -1525,7 +1557,7 @@ class MainWindow(QMainWindow):
 
     def _hide_message(self) -> None:
         self.message_label.hide()
-        self.total_label.show()
+        self._update_calculator_status()
 
     def _copy(self, text: str) -> None:
         QGuiApplication.clipboard().setText(text)
@@ -1593,7 +1625,13 @@ class MainWindow(QMainWindow):
         self.sidebar.search.selectAll()
 
     def show_shortcuts(self) -> None:
-        ShortcutsDialog(self.menuBar(), self.t, self, vim=self.editor.vim_on()).exec()
+        ShortcutsDialog(
+            self.menuBar(),
+            self.t,
+            self,
+            vim=self.editor.vim_on(),
+            plain_mode=self.settings.plain_mode,
+        ).exec()
 
     def about(self) -> None:
         from .about_dialog import AboutDialog
