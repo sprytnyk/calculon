@@ -764,6 +764,22 @@ def test_comment_toggle_and_copy(window, app) -> None:
     assert window.editor.toPlainText() == "2 + 2"
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("0x41 as char", "A"),
+        ("0x74657374696E67 as text", "testing"),
+        ('"testing" as hex', "0x74657374696E67"),
+    ],
+)
+def test_copy_text_conversion_answer(open_window, app, source, expected) -> None:
+    window = open_window(show=False)
+    window.editor.setPlainText(source)
+    wait_for(app, lambda: window.editor.result_text(0) == expected)
+    window._copy_current_result()
+    assert QGuiApplication.clipboard().text() == expected
+
+
 def test_help_is_read_only_and_translated(window, app) -> None:
     window.open_help()
     assert window.editor.isReadOnly()

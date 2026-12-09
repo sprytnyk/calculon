@@ -301,6 +301,12 @@ T = {
     "rate doesn't cancel": "Одиниці виміру ставки не скорочуються.",
     "cast to what": "Укажіть нову одиницю виміру.",
     "convert to what": "Укажіть, у що перевести значення.",
+    "character format needs one Unicode code point. Use 'as text' for UTF-8 bytes.": (
+        'Укажіть один код Unicode. Для байтів UTF-8 пишіть "як текст".'
+    ),
+    "text format needs valid UTF-8 bytes": "Байти мають утворювати коректний текст UTF-8.",
+    "text cannot be encoded as UTF-8": "Не вдалося закодувати текст у UTF-8.",
+    "text is too long to convert to hex": "Текст задовгий для переведення в шістнадцятковий запис.",
     "only times move between time zones": "Між часовими поясами можна переводити лише час.",
     "rate must be a number": "Курс має бути числом.",
     "rate must be positive": "Курс має бути більшим за нуль.",

@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 from .currency import PREFIX_SYMBOLS
 from .months import MONTHS
 from .numbers import decimal_mantissa, separators
+from .values import MAX_PACKED_BYTES
 
 
 @dataclass
@@ -18,8 +19,9 @@ class Tok:
     end: int
     value: object = None  # Decimal for NUM, tuple for DATE/TIME, code for CUR
     scale: str | None = None  # scale suffix attached to a number ("k", "M", "bn")
-    fmt: str | None = None  # number base for 0x/0b/0o literals
+    fmt: str | None = None  # display format for numeric literals
     cls: str = ""  # filled in by the interpreter: num, unit, currency, var, kw, fn, noise
+    byte_width: int | None = None
 
 
 SCALES = {
@@ -59,6 +61,10 @@ _TIME_RE = re.compile(
 _OPS = ["**", "+=", "-=", "//", "+", "-", "−", "–", "*", "×", "·", "/", "÷", "^", "(", ")"]
 _OPS += [",", "=", "%", ";", "!", "?", ":", "@"]
 _WORD_RE = re.compile(r"[°℃℉]?[^\W\d_][\w']*[²³]?|°")
+QUOTED_HEX_RE = re.compile(
+    r"""(?<!\w)(?P<hex_literal>"[^"]*"|'[^']*')"""
+    r"\s+(?i:as\s+hex(?:adecimal)?|як\s+шістнадцяткове)(?!\w)"
+)
 
 
 def tokenize(line: str, number_style: str = "comma_dot") -> list[Tok]:
@@ -71,7 +77,11 @@ def tokenize(line: str, number_style: str = "comma_dot") -> list[Tok]:
         if c.isspace():
             i += 1
             continue
-        # quoted text is ignored
+        # A quoted hex conversion yields a number. Other double-quoted text is a note.
+        if c in "\"'" and (quoted := QUOTED_HEX_RE.match(line, i)):
+            toks.append(_encoded_text(quoted))
+            i = quoted.end()
+            continue
         if c in '"“”':
             close = line.find('"' if c == '"' else "”", i + 1)
             if close == -1:
@@ -148,6 +158,26 @@ def tokenize(line: str, number_style: str = "comma_dot") -> list[Tok]:
     return toks
 
 
+def _encoded_text(match: re.Match[str]) -> Tok:
+    start, end = match.span()
+    text = match["hex_literal"][1:-1]
+    try:
+        data = text.encode("utf-8")
+    except UnicodeEncodeError:
+        return Tok("INVALID_UTF8_TEXT", match[0], start, end)
+    if len(data) > MAX_PACKED_BYTES:
+        return Tok("TEXT_TOO_LONG", match[0], start, end)
+    return Tok(
+        "NUM",
+        match[0],
+        start,
+        end,
+        Decimal(int.from_bytes(data)),
+        fmt="hex_bytes",
+        byte_width=len(data),
+    )
+
+
 _NUM_PREFIX = re.compile(r"0([xX]|[bB](?=[\d_.,])|[oO](?=\d|_|[^\w]|$))[\w.,]*")
 # Include unsupported separators in pasted numbers so validation sees the whole number.
 _NUMBER_PUNCTUATION = ".,٫٬，．"
@@ -212,7 +242,8 @@ def _number(line: str, i: int, group: str, point: str) -> Tok:
             value = int(digits, base)
         except ValueError:
             return Tok("INVALID_NUMBER", text, i, end)
-        return Tok("NUM", text, i, end, Decimal(value), fmt=fmt)
+        width = (len(digits) + 1) // 2 if base == 16 else None
+        return Tok("NUM", text, i, end, Decimal(value), fmt=fmt, byte_width=width)
     part = _NUM_PART.match(line, i)
     assert part
     end = _numeric_end(line, i, part.end())

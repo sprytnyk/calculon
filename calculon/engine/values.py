@@ -19,6 +19,7 @@ class CalcError(DiagnosticError, ValueError):
 
 ZERO = Decimal(0)
 ONE = Decimal(1)
+MAX_PACKED_BYTES = 4096
 
 
 @dataclass(frozen=True)
@@ -26,9 +27,10 @@ class Q:
     """A number with optional units.
 
     pct: the value is a percentage; mag holds the fraction (10% -> 0.1).
-    fmt: display hint: "hex", "bin", "oct", "sci", "fraction", "x" (multiplier).
+    fmt: how to display the number, for example "hex", "char", or "fraction".
     parts: for durations built from several pieces ("3 months 5 days"), the pieces as
         ((unit, amount), ...); mag/units hold the combined value in the largest unit.
+    byte_width: number of bytes before conversion, including leading zero bytes.
     """
 
     mag: Decimal
@@ -36,10 +38,42 @@ class Q:
     pct: bool = False
     fmt: str | None = None
     parts: tuple[tuple[str, Decimal], ...] | None = None
+    byte_width: int | None = None
 
     @property
     def unitless(self) -> bool:
         return not self.units
+
+    def unicode_code_point(self) -> int | None:
+        """Return a whole number in the Unicode range, excluding surrogates."""
+        x = self.mag
+        if self.units or self.pct or not x.is_finite() or not 0 <= x <= 0x10FFFF:
+            return None
+        if x != x.to_integral_value() or 0xD800 <= x <= 0xDFFF:
+            return None
+        return int(x)
+
+    def packed_bytes(self) -> bytes | None:
+        """Read a nonnegative integer as bytes, most significant byte first."""
+        mag = self.mag
+        if self.units or self.pct or not mag.is_finite() or mag < 0:
+            return None
+        # Reject huge exponents before int() expands them.
+        if mag.adjusted() >= 3 * MAX_PACKED_BYTES or mag != mag.to_integral_value():
+            return None
+        number = int(mag)
+        minimum_width = self.byte_width if self.byte_width is not None else 1
+        width = max((number.bit_length() + 7) // 8, minimum_width)
+        return number.to_bytes(width) if width <= MAX_PACKED_BYTES else None
+
+    def utf8_text(self) -> str | None:
+        data = self.packed_bytes()
+        if data is None:
+            return None
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
 
     def plain(self) -> Q:
         return Q(self.mag, self.units)

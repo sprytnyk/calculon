@@ -99,6 +99,14 @@ as in `.5` or `,5`.
 Use semicolons between list items and function arguments, as in `total of 10; 20; 30`
 and `round(1234; 2)`.
 
+`0x41 as char` and `65 as char` both show `A`. Calculon still uses 65 in calculations.
+For whitespace and other non-printing characters, Calculon shows the Unicode code.
+For example, `10 as char` shows `U+000A` for a newline.
+
+`0x74657374696E67 as text` reads UTF-8 bytes and shows `testing`. To get the hex bytes
+back, type `"testing" as hex`. Single quotes work too. For example, `'c' as hex` shows
+`0x63`. When you decode text, control characters appear as escapes like `\n`.
+
 Write numeric dates as `YYYY-MM-DD`, including in ranges such as
 `2026-11-18 to 2026-11-20`. Add a time after a space, as in `2026-11-18 15:00`.
 If a calculation looks like a date, put spaces around its operators, as in `18 / 11 / 2026`.

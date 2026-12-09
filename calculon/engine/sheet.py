@@ -25,7 +25,7 @@ from .interpreter import (
     unsupported_date_in_range,
     var_key,
 )
-from .lexer import Tok
+from .lexer import QUOTED_HEX_RE, Tok
 from .timeline import (
     DIRECTIVE_RE,
     Timeline,
@@ -52,9 +52,10 @@ LIST_MARK_RE = re.compile(
 # in Soulver; "-200" too, so a plain negative number under an answer needs a label
 CONTINUE_RE = re.compile(r"^\s*(\+|-|−|\*|/|×|÷|\^)")
 # how Soulver writes a reference into exported text: "[$1 000,00](line2) − 200"
-SOULVER_REF_RE = re.compile(r"\[[^\]\n]*\]\((line\d+)\)")
-REFERENCE_OR_COMMENT_RE = re.compile(rf"{SOULVER_REF_RE.pattern}|(?P<comment>//)")
-QUOTED_TEXT_RE = re.compile(r'"[^"]*(?:"|$)|[“”][^”]*(?:”|$)')
+QUOTED_TEXT_RE = re.compile(rf'{QUOTED_HEX_RE.pattern}|"[^"]*(?:"|$)|[“”][^”]*(?:”|$)')
+SHEET_MARKUP_RE = re.compile(
+    rf"{QUOTED_TEXT_RE.pattern}|\[[^\]\n]*\]\((?P<reference>line\d+)\)|(?P<comment>//)"
+)
 
 # highlight classes
 SPAN_CLASSES = {
@@ -79,6 +80,8 @@ INPUT_WARNINGS = {
     "invalid_date": Diagnostic("use YYYY-MM-DD for numeric dates"),
     "invalid_calendar_date": Diagnostic("no such date"),
     "invalid_time": Diagnostic("no such time"),
+    "invalid_utf8_text": Diagnostic("text cannot be encoded as UTF-8"),
+    "text_too_long": Diagnostic("text is too long to convert to hex"),
 }
 
 
@@ -246,15 +249,11 @@ def _expression_tokens(body: str, offset: int, ctx: Context, res: LineResult) ->
 def _note_at(line: str, ctx: Context) -> int | None:
     """Return the position of the comma that starts a trailing note, as in
     "coffee $5, daily", or None when the line has no note."""
-    comment_at = line.find("//")
-    if comment_at >= 0:
-        # A // in an exported Soulver reference is part of its label.
-        if line.find("[", 0, comment_at) >= 0:
-            references_and_comments = REFERENCE_OR_COMMENT_RE.finditer(line)
-            comment_at = next(
-                (match.start() for match in references_and_comments if match["comment"]),
-                len(line),
-            )
+    if "//" in line:
+        comment_at = next(
+            (match.start() for match in SHEET_MARKUP_RE.finditer(line) if match["comment"]),
+            len(line),
+        )
         line = line[:comment_at]
     line = line.rstrip()
     if line.endswith(".") and line[-2:-1].isalpha():
@@ -297,11 +296,20 @@ def _evaluate_line(
 ) -> LineResult:
     res = LineResult()
     line = raw
-    for m in SOULVER_REF_RE.finditer(raw):  # read as "line2", keeping every column in place
-        start, end = m.span(1)
-        line = line[: m.start()] + " " * (start - m.start()) + m[1] + " " + line[m.end() :]
-        res.spans += [(m.start(), start, "comment"), (end, m.end(), "comment")]
-    comment_at = line.find("//")
+    quoted_hex_ranges: list[tuple[int, int]] = []
+    comment_at = -1
+    for m in SHEET_MARKUP_RE.finditer(raw):
+        if m["comment"]:
+            comment_at = m.start()
+            break
+        if reference := m["reference"]:
+            # Replace the Soulver label with spaces so the reference keeps its column.
+            start, end = m.span("reference")
+            replacement = " " * (start - m.start()) + reference + " "
+            line = line[: m.start()] + replacement + line[m.end() :]
+            res.spans += [(m.start(), start, "comment"), (end, m.end(), "comment")]
+        elif m["hex_literal"] is not None:
+            quoted_hex_ranges.append(m.span())
     if note_at is not None and (comment_at == -1 or note_at < comment_at):
         comment_at = note_at
     if comment_at != -1:
@@ -333,9 +341,11 @@ def _evaluate_line(
     labelled = False
     m = LABEL_RE.match(line[offset:])
     if m:
-        labelled = True
-        res.spans.append((offset, offset + m.end() + 1, "label"))
-        offset += m.end() + 1
+        label_end = offset + m.end()
+        if not any(start <= label_end - 1 < end for start, end in quoted_hex_ranges):
+            labelled = True
+            res.spans.append((offset, label_end + 1, "label"))
+            offset = label_end + 1
     body = line[offset:]
     var_name = None
     op = None

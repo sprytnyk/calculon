@@ -598,6 +598,23 @@ $1000,1
         ("0b_1100_0001 to decimal", "193"),
         ("0xff + 1", "0x100"),
         ("255 as hex", "0xFF"),
+        ("0x41 as char", "A"),
+        ("0x1F600 as char", "😀"),
+        ("0x410 як символ", "А"),
+        ("10 as char", "U+000A"),
+        ("32 as char", "U+0020"),
+        ("0x202E as char", "U+202E"),
+        ("0x74657374696E67 as text", "testing"),
+        ("0xC3A9 as text", "é"),
+        ("0xC3A9 as char", "쎩"),
+        ("0xD090 як текст", "А"),
+        ("0x00410A as text", r"\x00A\n"),
+        ('"testing" as hex', "0x74657374696E67"),
+        ("'c' as hex", "0x63"),
+        ('"é" as hexadecimal', "0xC3A9"),
+        ('"А" як шістнадцяткове', "0xD090"),
+        ('"a: b//c" as hex // note', "0x613A20622F2F63"),
+        ('"[$1](line2)" as hex', "0x5B24315D286C696E653229"),
         ("0 to 5 as hex", "0x5"),
         ("5 as binary", "0b101"),
         ("3 million + 10%", "3,300,000"),
@@ -693,6 +710,46 @@ $1000,1
 )
 def test_line(line: str, expected: str) -> None:
     assert one(line) == expected
+
+
+def test_character_format_keeps_its_numeric_value() -> None:
+    assert calc("65 as char\nline1 + 1 as decimal\nline1 / 2") == ["A", "66", "32.5"]
+
+
+@pytest.mark.parametrize(
+    "value", ["-1", "65.5", "65 m", "6500%", "today", "0xD800", "0x74657374696E67", "1e999999"]
+)
+def test_character_format_rejects_invalid_code_points(value: str) -> None:
+    line = evaluate_sheet(f"{value} as char", RATES, CONFIG).lines[0]
+    assert line.value is None
+    assert line.error == (
+        "character format needs one Unicode code point. Use 'as text' for UTF-8 bytes."
+    )
+
+
+@pytest.mark.parametrize("value", ["0xFF", "0xC3", "-1", "65.5", "65 m", "today", "1e999999"])
+def test_text_format_rejects_invalid_utf8_bytes(value: str) -> None:
+    line = evaluate_sheet(f"{value} as text", RATES, CONFIG).lines[0]
+    assert line.value is None
+    assert line.error == "text format needs valid UTF-8 bytes"
+
+
+def test_encoded_text_can_be_referenced_as_text_or_as_number() -> None:
+    assert calc('code = "é" as hex\ncode as text\ncode + 1 as decimal') == [
+        "0xC3A9",
+        "é",
+        "50,090",
+    ]
+
+
+def test_text_to_hex_round_trip_preserves_leading_zero_bytes() -> None:
+    assert calc("0x00410A as text\nline1 as hex") == [r"\x00A\n", "0x00410A"]
+
+
+@pytest.mark.parametrize(("unit", "code"), [("char", "65"), ("text", "0x41")])
+def test_text_formats_and_custom_units_with_the_same_name(unit: str, code: str) -> None:
+    sheet = f"$12 per {unit}\n3 in {unit}\n{code} as {unit}"
+    assert calc(sheet) == [f"$12.00/{unit}", f"3 {unit}s", "A"]
 
 
 def test_variables() -> None:
@@ -1222,6 +1279,7 @@ def test_custom_units_from_rates() -> None:
         "$36.00",
     ]
     assert one("€95/night") == "€95.00/night"
+    assert one("$12 per char\n3 char × $12/char") == "$36.00"
 
 
 def test_line_total_uses_main_unit_kind() -> None:

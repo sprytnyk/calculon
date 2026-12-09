@@ -18,7 +18,7 @@ $19 for breakfast + $22 for the uber
 4 people × $20
 Hotel room: $120 // a label ends with a colon and a space
 1. Taxi $25 // list numbers like 1. or 1) and • at the start are skipped
-Boeing "747" costs $386{point}8M // Calculon skips text in quotes and after two slashes
+Boeing "747" costs $386{point}8M // The quoted number is a note. Outside quotes, // starts a comment.
 $999 (for the new phone)
 
 # Variables
@@ -106,6 +106,9 @@ log 1000
 5!
 pi × 2
 255 as hex
+0x41 as char // Shows A. Calculon still uses 65 in calculations.
+0x74657374696E67 as text // Reads UTF-8 bytes and shows testing.
+"testing" as hex // Shows the UTF-8 bytes in hex. Single quotes work too.
 0b1010 + 1
 2{point}5k + 5M
 1{point}5e3
@@ -128,7 +131,7 @@ average of 36; 42; 19; 81
 
 # Earlier lines
 100
-line130 * 2 // Double-click an answer to insert a reference. In the Vim results pane, press i.
+line133 * 2 // Double-click an answer to insert a reference. In the Vim results pane, press i.
 prev + 1 // the answer just above; Ctrl+L types it
 + 10 // an operator at the start continues the answer just above; - does too
 Refund: -5 // anything in front stops that: this is just -5

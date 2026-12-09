@@ -144,6 +144,20 @@ def _special(q: Q, opts: FormatOptions) -> str | None:
         return f"{f.numerator}/{f.denominator}"
     if q.fmt == "one_in":
         return f"1/{format_number(1 / x, opts)}" if x else None
+    if q.fmt == "char":
+        code = q.unicode_code_point()
+        if code is None:
+            return None  # arithmetic can carry the display hint to a non-character value
+        char = chr(code)
+        return char if char.isprintable() and not char.isspace() else f"U+{code:04X}"
+    if q.fmt == "text":
+        text = q.utf8_text()
+        if text is None:
+            return None
+        return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+    if q.fmt == "hex_bytes":
+        data = q.packed_bytes()
+        return "0x" + data.hex().upper() if data is not None else None
     if x != x.to_integral_value() or x.adjusted() > 40:
         return None  # int(1e999999) alone takes a minute
     n = int(x)

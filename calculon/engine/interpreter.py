@@ -360,6 +360,7 @@ def _classify_word(t: Tok, toks: list[Tok], i: int, items: list[Item]) -> Item:
     w = t.text
     low = w.lower()
     prev_tok = toks[i - 1] if i else None
+    prev_item = items[-1] if items else None
     # ordinal suffix: 1st, 2nd, 23rd
     ordinal = low in ("st", "nd", "rd", "th")
     if ordinal and prev_tok and prev_tok.kind == "NUM" and prev_tok.end == t.start:
@@ -380,6 +381,12 @@ def _classify_word(t: Tok, toks: list[Tok], i: int, items: list[Item]) -> Item:
         return Item("unit", U.lookup("inch") or "inch", t, t)
     if low in AGGREGATES or low in KEYWORDS:
         return Item("kw", low, t, t)
+    if prev_item is not None and prev_item.kind == "kw" and prev_item.key == "as":
+        # Outside an "as" conversion, these words can name custom units.
+        if low in ("char", "символ"):
+            return Item("kw", "char", t, t)
+        if low in ("text", "текст"):
+            return Item("kw", "text", t, t)
     if low in UK.WORDS:
         return Item("kw", UK.WORDS[low], t, t)
     if low in UK.FUNCTIONS:
@@ -395,7 +402,6 @@ def _classify_word(t: Tok, toks: list[Tok], i: int, items: list[Item]) -> Item:
         return Item("unit", unit, t, t)
     if w.isupper() and len(w) == 3 and w in KNOWN_CODES:
         return Item("cur", w, t, t)
-    prev_item = items[-1] if items else None
     if (
         len(w) == 3
         and w.upper() in KNOWN_CODES
@@ -872,7 +878,7 @@ class Parser:
         self.pos += 1
         tok = it.tok
         value: Decimal = tok.value  # type: ignore[assignment]
-        q = Q(value, fmt=tok.fmt)
+        q = Q(value, fmt=tok.fmt, byte_width=tok.byte_width)
         if tok.scale:
             prev = self.items[self.pos - 2] if self.pos >= 2 else None
             nxt = self.peek()
@@ -1205,6 +1211,16 @@ class Parser:
                 raise ParseError("cast to what")
             return Q(left.mag, unit)
         # number formats and percent
+        if self.take("char"):
+            if not isinstance(left, Q) or left.unicode_code_point() is None:
+                raise CalcError(
+                    "character format needs one Unicode code point. Use 'as text' for UTF-8 bytes."
+                )
+            return replace(left, fmt="char")
+        if self.take("text"):
+            if not isinstance(left, Q) or left.utf8_text() is None:
+                raise CalcError("text format needs valid UTF-8 bytes")
+            return replace(left, fmt="text")
         if isinstance(left, Q):
             fmt_target = self._format_target()
             if fmt_target is not None:
@@ -1290,6 +1306,8 @@ def _apply_format(q: Q, target: str) -> Q:
         return Q(q.mag, q.units)
     if target == "x":
         return Q(q.mag, fmt="x")
+    if target == "hex" and q.fmt in ("text", "hex_bytes"):
+        return replace(q, fmt="hex_bytes")
     return Q(q.mag, q.units, fmt=target)
 
 
