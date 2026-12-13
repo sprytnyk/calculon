@@ -105,8 +105,8 @@ so the local build is only a check that a tagged build starts and has its data f
 
 ```bash
 PYINSTALLER_CONFIG_DIR=<scratchpad>/pyinstaller make build TAG=vX.Y.Z
-./dist/calculon --version
-./dist/calculon --self-test
+./dist/calculon/calculon --version
+./dist/calculon/calculon --self-test
 ```
 
 Run `make build` in a background session, send its output to a log file in the scratchpad,
