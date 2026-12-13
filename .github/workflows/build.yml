@@ -99,14 +99,24 @@ jobs:
           # PyInstaller leaves libEGL and libGL out on purpose: they come with the GPU driver
           sudo apt-get update -q
           sudo apt-get install -y -q libegl1 libgl1
-      - name: Hunspell and dictionaries, as the README tells Mac users (macOS)
-        if: runner.os == 'macOS'
+      - name: Install Hunspell with MacPorts (Intel macOS)
+        if: matrix.target == 'macos_x64'
+        run: |
+          curl -fsSL https://distfiles.macports.org/MacPorts/MacPorts-2.12.7-15-Sequoia.pkg -o "$RUNNER_TEMP/macports.pkg"
+          echo '87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  '"$RUNNER_TEMP/macports.pkg" | shasum -a 256 -c
+          sudo installer -pkg "$RUNNER_TEMP/macports.pkg" -target /
+          sudo /opt/local/bin/port -b install hunspell
+      - name: Install Hunspell with Homebrew (Apple Silicon)
+        if: matrix.target == 'macos_arm64'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: brew install hunspell
+      - name: Install spelling dictionaries (macOS)
+        if: runner.os == 'macOS'
+        env:
           # LibreOffice/dictionaries, pinned so every build tests the same files
           DICTS: https://raw.githubusercontent.com/LibreOffice/dictionaries/c0865a85eb67dc377f2cf8e8fe2c4fa9e53f0dcb
         run: |
-          brew install hunspell
           mkdir -p ~/Library/Spelling
           cd ~/Library/Spelling
           curl -fsSLO "$DICTS/en/en_US.aff" -fsSLO "$DICTS/en/en_US.dic"
