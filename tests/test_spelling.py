@@ -109,6 +109,26 @@ def test_probe_finds_hunspell_files(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert status.selected() == {"en": str(tmp_path / "en_US"), "uk": str(tmp_path / "uk_UA")}
 
 
+def test_macos_finds_macports_hunspell(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spelling, "platform_key", lambda: "darwin")
+    monkeypatch.setattr("ctypes.util.find_library", lambda _name: None)
+    library = object()
+
+    def open_library(name: str) -> object:
+        if name == "/opt/local/lib/libhunspell-1.7.0.dylib":
+            return library
+        raise OSError(name)
+
+    monkeypatch.setattr(spelling.ctypes, "CDLL", open_library)
+    monkeypatch.setattr(spelling, "_declare", lambda _lib: None)
+    spelling.load_library.cache_clear()
+    try:
+        assert spelling.load_library() is library
+        assert Path("/opt/local/share/hunspell") in spelling.dictionary_dirs()
+    finally:
+        spelling.load_library.cache_clear()
+
+
 def test_hunspell_selects_an_installed_english_variant(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -41,6 +41,8 @@ LIBRARIES = {
         "/opt/homebrew/lib/libhunspell-1.7.dylib",
         "/usr/local/lib/libhunspell-1.7.0.dylib",
         "/usr/local/lib/libhunspell-1.7.dylib",
+        "/opt/local/lib/libhunspell-1.7.0.dylib",
+        "/opt/local/lib/libhunspell-1.7.dylib",
     ),
 }
 # Debian/Ubuntu packages, for the install hint
@@ -70,6 +72,7 @@ def dictionary_dirs() -> list[Path]:
             Path("/Library/Spelling"),
             Path("/opt/homebrew/share/hunspell"),
             Path("/usr/local/share/hunspell"),
+            Path("/opt/local/share/hunspell"),
         ]
     else:
         dirs += [

@@ -257,6 +257,7 @@ curl -LO "$base/en/en_GB.aff" -LO "$base/en/en_GB.dic"
 ```
 
 Use `en_CA` or `en_AU` in the download command for Canadian or Australian English.
+Calculon also finds Hunspell installed with MacPorts under `/opt/local`.
 
 **Windows.** Open **Language & region** under **Time & language** in Windows Settings.
 Add the language and install **Basic typing**. Calculon lists the English variants
