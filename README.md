@@ -239,11 +239,21 @@ Other Linux distributions may use different package names. Calculon looks for
 dictionaries in `/usr/share/hunspell`, `/usr/share/myspell`, `~/.local/share/hunspell`
 and any directory in `$DICPATH`.
 
-**macOS.** Install Hunspell with [Homebrew](https://brew.sh), then put the dictionaries
-in `~/Library/Spelling`:
+**macOS.** Install Hunspell with [Homebrew](https://brew.sh):
 
 ```bash
 brew install hunspell
+```
+
+Or install it with [MacPorts](https://www.macports.org):
+
+```bash
+sudo port install hunspell
+```
+
+Then put the dictionaries in `~/Library/Spelling`:
+
+```bash
 mkdir -p ~/Library/Spelling && cd ~/Library/Spelling
 base=https://raw.githubusercontent.com/LibreOffice/dictionaries/master
 curl -LO $base/en/en_US.aff -LO $base/en/en_US.dic
@@ -257,7 +267,6 @@ curl -LO "$base/en/en_GB.aff" -LO "$base/en/en_GB.dic"
 ```
 
 Use `en_CA` or `en_AU` in the download command for Canadian or Australian English.
-Calculon also finds Hunspell installed with MacPorts under `/opt/local`.
 
 **Windows.** Open **Language & region** under **Time & language** in Windows Settings.
 Add the language and install **Basic typing**. Calculon lists the English variants
