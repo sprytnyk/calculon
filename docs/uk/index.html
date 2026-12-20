@@ -55,20 +55,19 @@
       }
     </script>
     <link rel="stylesheet" href="../assets/theme.css" />
-    <link rel="stylesheet" href="../assets/site.css" />
+    <link rel="stylesheet" href="../assets/site.css?v=4" />
   </head>
   <body>
     <header class="top">
       <div class="wrap">
         <a class="brand" href="./"><img src="../assets/icon.png" alt="" />Calculon</a>
         <nav>
-          <a class="optional" href="#examples">Приклади</a>
-          <a class="optional" href="#features">Можливості</a>
+          <a class="optional" href="#features">Аркуші</a>
           <a class="optional" href="#faq">Питання</a>
           <a href="https://github.com/sprytnyk/calculon">GitHub</a>
         </nav>
         <div class="langs" aria-label="Мова">
-          <a href="../" data-lang="en" hreflang="en" lang="en" title="English">ENG</a>
+          <a href="../" data-lang="en" hreflang="en" lang="en" title="English">EN</a>
           <span aria-current="page">УКР</span>
         </div>
         <button type="button" class="theme-toggle" data-theme-toggle="site" hidden>
@@ -78,325 +77,139 @@
     </header>
 
     <main>
-      <div class="hero wrap">
-        <h1>Блокнот, який рахує, поки ви&nbsp;пишете</h1>
-        <p class="lead">
-          Пишіть рядки з грошима, одиницями й датами та отримуйте відповіді поруч із кожним рядком.
-          Спробуйте <code>20% знижки від 80 $</code> або <code>10 км у милях</code>.
-          Calculon працює на Linux, Windows і macOS. Пишіть українською або англійською.
-        </p>
-        <div data-downloads>
-          <div class="downloads">
-            <a class="button primary" href="https://github.com/sprytnyk/calculon/releases/latest"
-              >Завантажити</a
-            >
+      <div class="hero">
+        <div class="wrap split">
+          <div class="intro">
+            <h1>Блокнот, який рахує, поки ви&nbsp;пишете</h1>
+            <p class="lead">
+              Введіть <code>20% знижки від 80 $</code>, і поруч з'явиться <code>64.00 $</code>.
+              На одному аркуші можна писати українською й англійською.
+            </p>
+            <div class="downloads">
+              <a class="button primary" href="https://github.com/sprytnyk/calculon/releases/latest">Завантажити Calculon</a>
+            </div>
+            <p class="download-note">Безкоштовно для Linux, Windows і macOS</p>
           </div>
-          <p class="download-note">Calculon безкоштовний і має відкритий код за ліцензією MIT.</p>
+          <figure id="examples">
+            <div class="window" data-hero aria-label="Приклад аркуша Calculon із відповідями поруч із рядками">
+              <div class="titlebar">
+                <span class="dots"><i></i><i></i><i></i></span>Calculon
+              </div>
+              <div class="menubar"></div>
+              <div class="window-body">
+                <aside class="side"></aside>
+                <div class="sheet"></div>
+              </div>
+              <div class="statusbar"><span class="total"></span></div>
+            </div>
+            <figcaption>Виберіть аркуш, щоб побачити відповіді. Курси валют за <span data-rates-date></span>.</figcaption>
+          </figure>
         </div>
-
-        <div class="window" data-hero aria-label="Приклад аркуша Calculon із відповідями поруч із рядками">
-          <div class="titlebar">
-            <span class="dots"><i></i><i></i><i></i></span>Calculon
-          </div>
-          <div class="menubar"></div>
-          <div class="window-body">
-            <aside class="side"></aside>
-            <div class="sheet"></div>
-          </div>
-          <div class="statusbar"><span class="total"></span></div>
-        </div>
-        <p class="rates-note">
-          У прикладах використано курси із застосунку станом на <span data-rates-date></span>.
-          Calculon перевіряє нові курси раз на день.
-        </p>
       </div>
 
-      <section id="examples">
-        <div class="wrap">
-          <div class="section-head">
-            <h2>Приклади</h2>
-            <p class="muted">
-              Виберіть аркуш, щоб побачити, що можна написати і яку відповідь дасть Calculon.
-            </p>
-          </div>
-          <div class="examples" data-examples>
-            <div class="tabs" role="tablist" aria-label="Приклади">
-              <button class="tab" role="tab" data-sheet="basics" data-icon="numbers">
-                <strong>Слова й обчислення</strong>
-                <span class="text">Використовуйте змінні й відсотки та підсумовуйте рядки вище.</span>
-              </button>
-              <button class="tab" role="tab" data-sheet="money" data-icon="rates">
-                <strong>Гроші та одиниці</strong>
-                <span class="text"
-                  >Конвертуйте близько 160 валют за щоденними курсами. Переводьте км,
-                  °C, ТБ та інші одиниці.</span
-                >
-              </button>
-              <button class="tab" role="tab" data-sheet="dates" data-icon="sheet">
-                <strong>Дати й розклад</strong>
-                <span class="text"
-                  >Задайте дати поїздки з @від і @до. Перевірте, чи вистачить часу на всі зупинки.</span
-                >
-              </button>
-            </div>
-            <div class="example">
-              <div class="window">
-                <div class="titlebar">
-                  <span class="dots"><i></i><i></i><i></i></span><span class="name"></span>
-                </div>
-                <div class="window-body"><div class="sheet" role="tabpanel"></div></div>
-                <div class="statusbar"><span class="total"></span></div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <section id="features">
-        <div class="wrap">
-          <div class="section-head">
-            <h2>Можливості</h2>
+        <div class="wrap split features">
+          <div>
+            <h2>Як працюють аркуші</h2>
+            <p>У прикладі "Переїзд" застава дорівнює орендній платі за два місяці.
+              Коли ви змінюєте вартість оренди в застосунку, Calculon перераховує заставу й загальні витрати.</p>
+            <h3>Де шукати записи</h3>
+            <p>Кожен аркуш має свій файл <code>.txt</code>. Calculon зберігає зміни, поки ви пишете.
+              Аркуші можна шукати за текстом, закріплювати й відновлювати з кошика.</p>
+            <h3>Як писати без обчислень</h3>
+            <p>У меню "Вигляд" увімкніть "Режим звичайного перегляду".
+              Коли вимкнете його, відповіді знову з'являться.</p>
+            <h3>Як налаштувати редактор</h3>
+            <p>Режим фокусування приховує бічну панель. У налаштуваннях можна вибрати світлу
+              або темну тему Glacier чи Ember й увімкнути режим Vim.</p>
           </div>
-          <div class="features">
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-violet)"><span class="icon" style="mask-image: url(../assets/icons/colours.svg); -webkit-mask-image: url(../assets/icons/colours.svg)"></span></span>
-              <h3>Дві теми</h3>
-              <p>
-                Виберіть синьо-сіру Glacier або помаранчеву Ember. Кожна тема має світлий і темний
-                режими й може підлаштовуватися під налаштування системи. Типова тема Glacier.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-amber)"><span class="icon" style="mask-image: url(../assets/icons/open_directory.svg); -webkit-mask-image: url(../assets/icons/open_directory.svg)"></span></span>
-              <h3>Аркуші як звичайні файли</h3>
-              <p>
-                Calculon зберігає кожен аркуш як файл <code>.txt</code> у вибраній теці.
-                Шукайте в аркушах, синхронізуйте їх і робіть резервні копії звичними інструментами.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-violet)"><span class="icon" style="mask-image: url(../assets/icons/directory.svg); -webkit-mask-image: url(../assets/icons/directory.svg)"></span></span>
-              <h3>Теки, закріплення й кошик</h3>
-              <p>
-                Розкладайте аркуші по теках і закріплюйте ті, якими часто користуєтеся.
-                Шукайте за назвою або текстом. Видалені аркуші можна відновити з кошика.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-green)"><span class="icon" style="mask-image: url(../assets/icons/rates.svg); -webkit-mask-image: url(../assets/icons/rates.svg)"></span></span>
-              <h3>Курси валют без інтернету</h3>
-              <p>
-                Calculon завантажує курси валют раз на день і зберігає їх для роботи без мережі.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-green)"><span class="icon" style="mask-image: url(../assets/icons/language.svg); -webkit-mask-image: url(../assets/icons/language.svg)"></span></span>
-              <h3>Українська й англійська</h3>
-              <p>
-                Виберіть мову меню й пишіть обома мовами в одному аркуші. Типовий формат
-                чисел <code>1,234.56</code>. Його можна змінити в налаштуваннях.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-green)"><span class="icon" style="mask-image: url(../assets/icons/spell_add.svg); -webkit-mask-image: url(../assets/icons/spell_add.svg)"></span></span>
-              <h3>Перевірка правопису</h3>
-              <p>
-                Перевіряйте правопис українською й англійською зі словниками вашої системи.
-                Calculon пропускає числа, одиниці й назви змінних.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-blue)"><span class="icon" style="mask-image: url(../assets/icons/help.svg); -webkit-mask-image: url(../assets/icons/help.svg)"></span></span>
-              <h3>Довідка й підказки</h3>
-              <p>
-                Спробуйте приклади з аркуша довідки у своєму аркуші.
-                Відкрийте його комбінацією <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> у macOS
-                або клавішею <kbd>F1</kbd> у Windows і Linux.
-                Наведіть вказівник на червоний <code>!</code> поруч із рядком, щоб дізнатися,
-                чому немає відповіді.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-teal)"><span class="icon" style="mask-image: url(../assets/icons/vim.svg); -webkit-mask-image: url(../assets/icons/vim.svg)"></span></span>
-              <h3>Режим Vim</h3>
-              <p>
-                Увімкніть режим Vim у налаштуваннях. Він має режими Normal, Insert і Visual.
-                У режимі Normal натисніть <kbd>K</kbd>, щоб показати або сховати підказку.
-                Комбінації клавіш є в меню "Довідка". Calculon використовує
-                <a href="https://github.com/sprytnyk/side-vim">side-vim</a>.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-amber)"><span class="icon" style="mask-image: url(../assets/icons/pin.svg); -webkit-mask-image: url(../assets/icons/pin.svg)"></span></span>
-              <h3>Режим фокусування й "Завжди поверх"</h3>
-              <p>
-                Режим фокусування ховає бічну панель і дату оновлення курсів, а у Windows і Linux
-                ще й рядок меню. Натисніть <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> або
-                <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> у macOS. У меню "Вигляд"
-                є також пункт "Завжди поверх інших вікон".
-              </p>
-            </div>
-          </div>
+          <a href="../screenshot-uk.png">
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="../screenshot-uk-light.png" />
+              <img src="../screenshot-uk.png" width="1200" height="630" loading="lazy"
+                alt="Відкрити повний знімок екрана з бюджетом поїздки до Львова" />
+            </picture>
+          </a>
         </div>
       </section>
 
       <section id="faq">
         <div class="wrap faq">
           <h2>Питання</h2>
-          <details>
-            <summary>Це безкоштовно?</summary>
-            <div>
-              <p>
-                Calculon безкоштовний. Код за ліцензією MIT доступний
-                <a href="https://github.com/sprytnyk/calculon">на GitHub</a>.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Як його встановити?</summary>
-            <div>
-              <p>
-                Завантажте архів для своєї системи з
-                <a href="https://github.com/sprytnyk/calculon/releases/latest">Releases</a> і розпакуйте його. На Linux запустіть
-                <code>./calculon</code>. На Windows запустіть <code>calculon.exe</code>.
-                Якщо в архіві є тека <code>_internal</code>, залиште її поруч із виконуваним файлом.
-              </p>
-              <p>
-                Збірка для Windows не має цифрового підпису, тому SmartScreen може попросити
-                підтвердити перший запуск. Натисніть "Докладніше", потім "Усе одно запустити".
-                На macOS перетягніть <code>Calculon.app</code> у Програми. Застосунок не
-                нотаризований, тому macOS першого разу його блокує. Спробуйте відкрити його,
-                потім відкрийте Системні параметри &gt; Приватність і безпека й натисніть
-                "Усе одно відкрити".
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Як його оновити?</summary>
-            <div>
-              <p>
-                Відкрийте "Про Calculon" в меню Довідка, а на macOS у меню Calculon. Застосунок
-                перевіряє GitHub і показує посилання, коли вийде нова версія. Завантажте її й
-                замініть стару копію. Ваші аркуші й налаштування залишаться на місці.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Чи відкриває він аркуші Soulver?</summary>
-            <div>
-              <p>
-                Більшість аркушів із синтаксисом <a href="https://soulver.app">Soulver</a>
-                працює в Calculon, разом із посиланнями на рядки з експорту Soulver. Для розкладу
-                поїздки в Calculon є рядки <code>@від</code> і <code>@до</code>. У Soulver
-                початок і кінець поїздки задають в інтерфейсі. Calculon є незалежним проєктом.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Що додає підсумок на нижній панелі?</summary>
-            <div>
-              <p>
-                Він додає результати всього аркуша, разом із проміжними підсумками. Якщо в
-                аркуші є гроші, він додає гроші. Інакше він додає результати з найчастішим видом
-                одиниць або звичайні числа, якщо одиниць немає. Якщо Calculon не має курсу для
-                якоїсь валюти в аркуші, панель замість підсумку покаже, для якої саме.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Чи можна писати числа як 1 234,56?</summary>
-            <div>
-              <p>
-                Так. Виберіть <code>1,234.56</code>, <code>1.234,56</code>,
-                <code>1 234,56</code> або <code>1 234.56</code> на сторінці Числа в
-                налаштуваннях. Формат діє і для того, що ви пишете, і для відповідей, незалежно
-                від мови меню. Типовий формат <code>1,234.56</code>, тож <code>1,250</code> це
-                тисяча двісті п'ятдесят.
-              </p>
-              <p>
-                Між елементами списку й аргументами функцій ставте крапку з комою, як у
-                <code>round(1234; 2)</code>. На тій самій сторінці можна вибрати, яку валюту
-                означає просто <code>$</code>. За замовчуванням це долар США.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Чи працює він офлайн? Що він надсилає?</summary>
-            <div>
-              <p>
-                Calculon рахує на вашому комп'ютері. Він бере курси валют з open.er-api.com або
-                Frankfurter. Без інтернету він використовує останні збережені курси. Коли ви
-                відкриваєте "Про Calculon", застосунок перевіряє на GitHub, чи є нова версія.
-                Calculon працює без облікового запису й відстеження дій користувача.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Чи можна взяти курси з власного джерела?</summary>
-            <div>
-              <p>
-                Так. Вкажіть адресу джерела на сторінці Курси валют у налаштуваннях, наприклад
-                свого сервера Frankfurter. Воно має повертати JSON такого вигляду.
-              </p>
-              <pre>{"base": "USD", "rates": {"EUR": 0.92, "UAH": 41.3}}</pre>
-              <p>
-                Усі вимоги до відповіді описані в
-                <a href="https://github.com/sprytnyk/calculon#exchange-rates">README</a>.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Де мої аркуші?</summary>
-            <div>
-              <p>
-                Під час першого запуску Calculon пропонує <code>~/Documents/Calculon</code>.
-                У налаштуваннях можна вибрати іншу теку. Кожен аркуш це звичайний файл
-                <code>.txt</code>, а теки на бічній панелі це теки на диску. Видалені аркуші
-                лежать у <code>.trash</code> там само, доки ви не очистите Кошик.
-              </p>
-              <p>
-                Якщо файл змінився на диску, поки ви його редагували, натисніть "Зберегти копію".
-                Ваші зміни опиняться в новому аркуші в тій самій теці.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Як увімкнути перевірку правопису?</summary>
-            <div>
-              <p>
-                Calculon використовує перевірку правопису вашої системи. На Linux це Hunspell.
-                Ця команда встановить його з українським і англійським словниками в Debian чи Ubuntu.
-              </p>
-              <pre>sudo apt install libhunspell-1.7-0 hunspell-en-us hunspell-uk</pre>
-              <p>
-                Для британського правопису в Debian чи Ubuntu встановіть
-                <code>hunspell-en-gb</code>. На macOS встановіть Hunspell через Homebrew і покладіть
-                словники у <code>~/Library/Spelling</code>. На Windows відкрийте "Мова та регіон"
-                у розділі "Час і мова". Додайте мову та встановіть базове введення. Кроки є в
-                <a href="https://github.com/sprytnyk/calculon#spell-check">README</a>.
-              </p>
-              <p>
-                Виберіть Перевіряти правопис у меню Вигляд.
-                Або натисніть <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>S</kbd> у macOS чи
-                <kbd>F7</kbd> у Windows і Linux.
-                Словник англійського правопису можна вибрати в розділі "Правопис" у налаштуваннях.
-              </p>
-            </div>
-          </details>
-        </div>
-      </section>
-
-      <section class="cta">
-        <div class="wrap">
-          <img src="../assets/icon.png" alt="" />
-          <h2>Спробуйте Calculon</h2>
-          <div data-downloads>
-            <div class="downloads">
-              <a class="button primary" href="https://github.com/sprytnyk/calculon/releases/latest"
-                >Завантажити</a
-              >
-            </div>
-            <p class="download-note">Calculon безкоштовний і має відкритий код за ліцензією MIT.</p>
+          <div>
+            <details>
+              <summary>Який архів завантажити?</summary>
+              <div>
+                <p>
+                  Завантажте архів для своєї системи з
+                  <a href="https://github.com/sprytnyk/calculon/releases/latest">останнього випуску</a>.
+                  В <a href="https://github.com/sprytnyk/calculon#install">інструкції зі встановлення</a>
+                  описано, як перевірити контрольні суми й уперше запустити Calculon.
+                </p>
+                <p>
+                  Для Linux і Windows виберіть збірку x64. Розпакуйте весь архів. У Linux запустіть
+                  <code>./calculon</code>, у Windows запустіть <code>calculon.exe</code>.
+                  Залиште теку <code>_internal</code> поруч із програмою.
+                </p>
+                <p>
+                  Для Mac із процесором Apple виберіть <code>macos_arm64</code>, а для Mac із процесором
+                  Intel виберіть <code>macos_x64</code>. Розпакуйте архів і перетягніть
+                  <code>Calculon.app</code> у "Програми".
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>Де мої аркуші?</summary>
+              <div>
+                <p>
+                  Під час першого запуску Calculon пропонує теку <code>~/Documents/Calculon</code>. Її
+                  можна змінити в налаштуваннях або синхронізувати звичними засобами. Якщо файл на диску
+                  змінився під час редагування, виберіть "Зберегти копію", щоб залишити обидві версії.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>Чи можна працювати без інтернету?</summary>
+              <div>
+                <p>
+                  Так. Calculon рахує на вашому комп'ютері. Без інтернету він використовує останні збережені
+                  або вбудовані курси валют. Щодня він перевіряє курси на open.er-api.com або Frankfurter. Можна
+                  <a href="https://github.com/sprytnyk/calculon#exchange-rates">вказати власне джерело</a>.
+                  Коли ви відкриваєте "Про Calculon", застосунок перевіряє на GitHub, чи є оновлення.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>Чи можна писати числа як 1 234,56?</summary>
+              <div>
+                <p>
+                  Так. У налаштуваннях відкрийте "Числа" й виберіть формат для введення та відповідей.
+                  Між аргументами функцій ставте крапку з комою, як у <code>round(1234; 2)</code>.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>Чи можна перенести аркуші із Soulver?</summary>
+              <div>
+                <p>
+                  Більшість виразів Soulver працює і тут, зокрема посилання на рядки в експортованому
+                  тексті. Для подорожі вкажіть <code>@від</code> перед датою початку й <code>@до</code>
+                  перед датою завершення на окремих рядках.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>Як увімкнути перевірку правопису?</summary>
+              <div>
+                <p>
+                  У меню "Вигляд" виберіть "Перевіряти правопис". У Windows Calculon використовує
+                  системну перевірку правопису. У Linux і macOS для цього потрібен Hunspell.
+                  Дізнайтеся, як
+                  <a href="https://github.com/sprytnyk/calculon#spell-check">встановити український та
+                  англійський словники</a>.
+                </p>
+              </div>
+            </details>
           </div>
         </div>
       </section>
@@ -405,10 +218,11 @@
     <footer>
       <div class="wrap">
         <div class="links">
+          <a class="brand" href="./"><img src="../assets/icon.png" alt="" />Calculon</a>
           <a href="https://github.com/sprytnyk/calculon">GitHub</a>
           <a href="https://github.com/sprytnyk/calculon/releases">Випуски</a>
           <a href="https://github.com/sprytnyk/calculon/blob/main/LICENSE">Ліцензія MIT</a>
-          <a href="../" data-lang="en" hreflang="en" lang="en">🇬🇧 English</a>
+          <a href="../" data-lang="en" hreflang="en" lang="en">English</a>
         </div>
         <p>
           Зробив <a href="https://sprytnyk.dev">sprytnyk</a>. Calculon є персонажем Futurama ©
@@ -420,6 +234,6 @@
     </footer>
 
     <script src="../assets/sheets.js"></script>
-    <script src="../assets/site.js?v=2"></script>
+    <script src="../assets/site.js?v=4"></script>
   </body>
 </html>

@@ -63,20 +63,19 @@
       }
     </script>
     <link rel="stylesheet" href="assets/theme.css" />
-    <link rel="stylesheet" href="assets/site.css" />
+    <link rel="stylesheet" href="assets/site.css?v=4" />
   </head>
   <body>
     <header class="top">
       <div class="wrap">
         <a class="brand" href="./"><img src="assets/icon.png" alt="" />Calculon</a>
         <nav>
-          <a class="optional" href="#examples">Examples</a>
-          <a class="optional" href="#features">Features</a>
+          <a class="optional" href="#features">Sheets</a>
           <a class="optional" href="#faq">Questions</a>
           <a href="https://github.com/sprytnyk/calculon">GitHub</a>
         </nav>
         <div class="langs" aria-label="Language">
-          <span aria-current="page">ENG</span>
+          <span aria-current="page">EN</span>
           <a href="uk/" data-lang="uk" hreflang="uk" lang="uk" title="Українською">УКР</a>
         </div>
         <button type="button" class="theme-toggle" data-theme-toggle="site" hidden>
@@ -86,320 +85,137 @@
     </header>
 
     <main>
-      <div class="hero wrap">
-        <h1>A notepad that calculates as&nbsp;you&nbsp;type</h1>
-        <p class="lead">
-          Write lines with money, units and dates, and see the answers beside each line.
-          Try <code>20% off $80</code> or <code>10 km in miles</code>.
-          Calculon runs on Linux, Windows and macOS. Write in English or Ukrainian.
-        </p>
-        <div data-downloads>
-          <div class="downloads">
-            <a class="button primary" href="https://github.com/sprytnyk/calculon/releases/latest"
-              >Download</a
-            >
+      <div class="hero">
+        <div class="wrap split">
+          <div class="intro">
+            <h1>A notepad that calculates as&nbsp;you&nbsp;type</h1>
+            <p class="lead">
+              Type <code>20% off $80</code> and Calculon puts <code>$64.00</code> beside the line.
+              You can mix English and Ukrainian on the same sheet.
+            </p>
+            <div class="downloads">
+              <a class="button primary" href="https://github.com/sprytnyk/calculon/releases/latest">Download Calculon</a>
+            </div>
+            <p class="download-note">Free for Linux, Windows and macOS</p>
           </div>
-          <p class="download-note">Calculon is free and open source under the MIT licence.</p>
+          <figure id="examples">
+            <div class="window" data-hero aria-label="Calculon demo with answers beside each line">
+              <div class="titlebar">
+                <span class="dots"><i></i><i></i><i></i></span>Calculon
+              </div>
+              <div class="menubar"></div>
+              <div class="window-body">
+                <aside class="side"></aside>
+                <div class="sheet"></div>
+              </div>
+              <div class="statusbar"><span class="total"></span></div>
+            </div>
+            <figcaption>Choose a sheet to see its answers. Rates are from <span data-rates-date></span>.</figcaption>
+          </figure>
         </div>
-
-        <div class="window" data-hero aria-label="Calculon demo with answers beside each line">
-          <div class="titlebar">
-            <span class="dots"><i></i><i></i><i></i></span>Calculon
-          </div>
-          <div class="menubar"></div>
-          <div class="window-body">
-            <aside class="side"></aside>
-            <div class="sheet"></div>
-          </div>
-          <div class="statusbar"><span class="total"></span></div>
-        </div>
-        <p class="rates-note">
-          The examples use Calculon's bundled exchange rates from
-          <span data-rates-date></span>. The app checks for new rates once a day.
-        </p>
       </div>
 
-      <section id="examples">
-        <div class="wrap">
-          <div class="section-head">
-            <h2>Examples</h2>
-            <p class="muted">
-              Pick a sheet to see what you can type and what Calculon will show.
-            </p>
-          </div>
-          <div class="examples" data-examples>
-            <div class="tabs" role="tablist" aria-label="Examples">
-              <button class="tab" role="tab" data-sheet="basics" data-icon="numbers">
-                <strong>Words and maths</strong>
-                <span class="text">Use variables and percentages, and add up the lines above.</span>
-              </button>
-              <button class="tab" role="tab" data-sheet="money" data-icon="rates">
-                <strong>Money and units</strong>
-                <span class="text">Convert about 160 currencies at daily rates. Work with km, °C, TB and other units.</span>
-              </button>
-              <button class="tab" role="tab" data-sheet="dates" data-icon="sheet">
-                <strong>Dates and timelines</strong>
-                <span class="text"
-                  >Set your trip dates with @from and @to. See if you have time for each stop.</span
-                >
-              </button>
-            </div>
-            <div class="example">
-              <div class="window">
-                <div class="titlebar">
-                  <span class="dots"><i></i><i></i><i></i></span><span class="name"></span>
-                </div>
-                <div class="window-body"><div class="sheet" role="tabpanel"></div></div>
-                <div class="statusbar"><span class="total"></span></div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <section id="features">
-        <div class="wrap">
-          <div class="section-head">
-            <h2>Features</h2>
+        <div class="wrap split features">
+          <div>
+            <h2>How sheets work</h2>
+            <p>In "Moving budget", the deposit is twice the rent. When you change the rent
+              in the app, Calculon recalculates the deposit and the total.</p>
+            <h3>Find a note</h3>
+            <p>Calculon saves each sheet as a <code>.txt</code> file as you type. Search by name
+              or text. You can pin sheets you use often and restore deleted sheets from Trash.</p>
+            <h3>Write without calculating</h3>
+            <p>Choose Plain Mode in the View menu to pause calculations.
+              Turn it off to see the answers again.</p>
+            <h3>Set up the editor</h3>
+            <p>Focus Mode hides the sidebar. In Settings, you can choose a light or dark version
+              of Glacier or Ember and turn on Vim mode.</p>
           </div>
-          <div class="features">
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-violet)"><span class="icon" style="mask-image: url(assets/icons/colours.svg); -webkit-mask-image: url(assets/icons/colours.svg)"></span></span>
-              <h3>Two themes</h3>
-              <p>
-                Choose the slate blue Glacier theme or the orange Ember theme. Both have light
-                and dark modes and can follow your system setting. Glacier is the default.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-amber)"><span class="icon" style="mask-image: url(assets/icons/open_directory.svg); -webkit-mask-image: url(assets/icons/open_directory.svg)"></span></span>
-              <h3>Sheets are plain files</h3>
-              <p>
-                Calculon saves each sheet as a <code>.txt</code> file in a directory you choose.
-                Sync, search and back up your sheets with the tools you already use.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-violet)"><span class="icon" style="mask-image: url(assets/icons/directory.svg); -webkit-mask-image: url(assets/icons/directory.svg)"></span></span>
-              <h3>Directories, pins and trash</h3>
-              <p>
-                Group sheets in directories and pin the ones you use often. Search by name or
-                sheet text. Restore deleted sheets from Trash.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-green)"><span class="icon" style="mask-image: url(assets/icons/rates.svg); -webkit-mask-image: url(assets/icons/rates.svg)"></span></span>
-              <h3>Exchange rates offline</h3>
-              <p>
-                Calculon downloads exchange rates once a day and saves them for offline use.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-green)"><span class="icon" style="mask-image: url(assets/icons/language.svg); -webkit-mask-image: url(assets/icons/language.svg)"></span></span>
-              <h3>English and Ukrainian</h3>
-              <p>
-                Use either language for the menus and write in both on the same sheet.
-                Choose a number format in Settings. The default is <code>1,234.56</code>.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-green)"><span class="icon" style="mask-image: url(assets/icons/spell_add.svg); -webkit-mask-image: url(assets/icons/spell_add.svg)"></span></span>
-              <h3>Spell check</h3>
-              <p>
-                Check English and Ukrainian spelling with your system's dictionaries.
-                Calculon skips numbers, units and variable names.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-blue)"><span class="icon" style="mask-image: url(assets/icons/help.svg); -webkit-mask-image: url(assets/icons/help.svg)"></span></span>
-              <h3>Help and hints</h3>
-              <p>
-                The Help sheet has examples you can try in your own sheet.
-                Open it with <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> on macOS or
-                <kbd>F1</kbd> on Windows and Linux.
-                Hover over a red <code>!</code> next to a line to see why it has no answer.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-teal)"><span class="icon" style="mask-image: url(assets/icons/vim.svg); -webkit-mask-image: url(assets/icons/vim.svg)"></span></span>
-              <h3>Vim mode</h3>
-              <p>
-                Turn on Vim mode in Settings to use Normal, Insert and Visual modes. Press
-                <kbd>K</kbd> in Normal mode to show or hide a hint. See Keyboard Shortcuts in
-                the Help menu. Calculon uses <a href="https://github.com/sprytnyk/side-vim">side-vim</a>.
-              </p>
-            </div>
-            <div class="card">
-              <span class="tile" style="--tint: var(--icon-amber)"><span class="icon" style="mask-image: url(assets/icons/pin.svg); -webkit-mask-image: url(assets/icons/pin.svg)"></span></span>
-              <h3>Focus mode and always on top</h3>
-              <p>
-                Focus Mode hides the sidebar and the rates date. It also hides the menu bar on
-                Linux and Windows. Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>, or
-                <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> on macOS. The View menu also
-                has Always on Top.
-              </p>
-            </div>
-          </div>
+          <a href="screenshot.png">
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png" />
+              <img src="screenshot.png" width="1200" height="630" loading="lazy"
+                alt="Open the full screenshot of the Lviv trip budget in Calculon" />
+            </picture>
+          </a>
         </div>
       </section>
 
       <section id="faq">
         <div class="wrap faq">
           <h2>Questions</h2>
-          <details>
-            <summary>Is it free?</summary>
-            <div>
-              <p>
-                Calculon is free. The MIT-licensed code is
-                <a href="https://github.com/sprytnyk/calculon">on GitHub</a>.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>How do I install it?</summary>
-            <div>
-              <p>
-                Download the archive for your system from
-                <a href="https://github.com/sprytnyk/calculon/releases/latest">Releases</a> and unpack it. On Linux, run
-                <code>./calculon</code>. On Windows, run <code>calculon.exe</code>.
-                If the archive has an <code>_internal</code> directory, keep it beside the executable.
-              </p>
-              <p>
-                The Windows build isn't code-signed, so SmartScreen may ask you to confirm the
-                first start. Click More info, then Run anyway. On macOS, drag
-                <code>Calculon.app</code> into Applications. The app isn't notarized, so macOS
-                blocks it the first time. Try to open it, then go to System Settings &gt; Privacy
-                &amp; Security and click Open Anyway.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>How do I update it?</summary>
-            <div>
-              <p>
-                Open About Calculon in the Help menu, or in the Calculon menu on macOS. It checks
-                GitHub and shows a link when a new version is out. Download it and replace the
-                old copy. Your sheets and settings stay where they are.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Does it work with Soulver sheets?</summary>
-            <div>
-              <p>
-                Most sheets that use <a href="https://soulver.app">Soulver's</a> syntax work in
-                Calculon, including line references from Soulver exports. Calculon uses its own
-                <code>@from</code> and <code>@to</code> lines for trip timelines. In Soulver, set
-                the trip's start and end in the app's interface. Calculon is an independent
-                project.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>What does the total on the bottom bar add up?</summary>
-            <div>
-              <p>
-                It adds the results of the whole sheet, subtotals included. If the sheet has
-                money, it adds the money. Otherwise, it adds the results with the most common
-                kind of unit, or plain numbers if there are no units. If Calculon has no exchange
-                rate for a currency in the sheet, the bar shows which currency it is instead of
-                a total.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Can I write numbers as 1 234,56?</summary>
-            <div>
-              <p>
-                Yes. Choose <code>1,234.56</code>, <code>1.234,56</code>,
-                <code>1 234,56</code> or <code>1 234.56</code> on the Numbers page in Settings.
-                The format is used for what you type and for the answers, whatever the menu
-                language. The default is <code>1,234.56</code>, so <code>1,250</code> is one
-                thousand two hundred and fifty.
-              </p>
-              <p>
-                Put semicolons between list items and function arguments, as in
-                <code>round(1234; 2)</code>. The same page sets which currency a bare
-                <code>$</code> stands for. The default is US dollars.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Does it work offline? What does it send?</summary>
-            <div>
-              <p>
-                Calculon calculates on your computer. It gets rates from open.er-api.com or
-                Frankfurter and uses the last saved rates when you're offline. When you open
-                About, it checks GitHub for a new version. Calculon works without an account
-                or tracking.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Can I use my own exchange rates?</summary>
-            <div>
-              <p>
-                Yes. Enter the URL of your source on the Exchange Rates page in Settings, for
-                example your own Frankfurter server. It should return JSON like this.
-              </p>
-              <pre>{"base": "USD", "rates": {"EUR": 0.92, "UAH": 41.3}}</pre>
-              <p>
-                The <a href="https://github.com/sprytnyk/calculon#exchange-rates">README</a> lists what the reply needs.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>Where are my sheets?</summary>
-            <div>
-              <p>
-                Calculon suggests <code>~/Documents/Calculon</code> on first launch. You can
-                choose another directory in Settings. Each sheet is a plain <code>.txt</code>
-                file, and directories in the sidebar are directories on disk. Deleted sheets go
-                to <code>.trash</code> in the same place until you empty Trash.
-              </p>
-              <p>
-                If a file changes on disk while you edit it, choose Save a copy to save your edits
-                in a new sheet in the same directory.
-              </p>
-            </div>
-          </details>
-          <details>
-            <summary>How do I turn on spell check?</summary>
-            <div>
-              <p>
-                Calculon uses the spell checker on your system. On Linux that's Hunspell. To install
-                it with English and Ukrainian dictionaries on Debian or Ubuntu, use this command.
-              </p>
-              <pre>sudo apt install libhunspell-1.7-0 hunspell-en-us hunspell-uk</pre>
-              <p>
-                For UK English on Debian or Ubuntu, install <code>hunspell-en-gb</code>.
-                On macOS, install Hunspell with Homebrew and put the dictionaries in
-                <code>~/Library/Spelling</code>. On Windows, open Language &amp; region under
-                Time &amp; language in Settings. Add the language and install "Basic typing".
-                The <a href="https://github.com/sprytnyk/calculon#spell-check">README</a> has the steps.
-              </p>
-              <p>
-                Turn on Check Spelling in the View menu.
-                The shortcut is <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>S</kbd> on macOS or
-                <kbd>F7</kbd> on Windows and Linux.
-                To pick an English dictionary, open Spell Check in Settings.
-              </p>
-            </div>
-          </details>
-        </div>
-      </section>
-
-      <section class="cta">
-        <div class="wrap">
-          <img src="assets/icon.png" alt="" />
-          <h2>Try Calculon</h2>
-          <div data-downloads>
-            <div class="downloads">
-              <a class="button primary" href="https://github.com/sprytnyk/calculon/releases/latest"
-                >Download</a
-              >
-            </div>
-            <p class="download-note">Calculon is free and open source under the MIT licence.</p>
+          <div>
+            <details>
+              <summary>Which download do I need?</summary>
+              <div>
+                <p>
+                  Choose the archive for your computer from the
+                  <a href="https://github.com/sprytnyk/calculon/releases/latest">latest release</a>.
+                  The <a href="https://github.com/sprytnyk/calculon#install">installation guide</a>
+                  explains how to verify the download and what to expect on first launch.
+                </p>
+                <p>
+                  On Linux or Windows, unpack the whole x64 archive. Run <code>./calculon</code> on
+                  Linux or <code>calculon.exe</code> on Windows. Keep <code>_internal</code> beside it.
+                </p>
+                <p>
+                  On a Mac, choose <code>macos_arm64</code> for Apple silicon or <code>macos_x64</code>
+                  for Intel. Unpack the archive and drag <code>Calculon.app</code> to Applications.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>Where are my sheets?</summary>
+              <div>
+                <p>
+                  Calculon suggests <code>~/Documents/Calculon</code> on first launch. You can change
+                  the directory in Settings or sync it with your usual tools. If a file changes on disk
+                  while you edit it, choose <b>Save a copy</b> to keep both versions.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>Can I work offline?</summary>
+              <div>
+                <p>
+                  Yes. Calculon runs on your computer. Offline, it uses the last exchange rates it saved
+                  or the rates that came with the app. It checks open.er-api.com or Frankfurter daily.
+                  You can also
+                  <a href="https://github.com/sprytnyk/calculon#exchange-rates">use your own rates</a>.
+                  When you open About Calculon, the app checks GitHub for updates.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>Can I write numbers as 1 234,56?</summary>
+              <div>
+                <p>
+                  Yes. Open Numbers in Settings and choose the format for both input and
+                  answers. Use a semicolon between function arguments, as in <code>round(1234; 2)</code>.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>Can I reuse Soulver sheets?</summary>
+              <div>
+                <p>
+                  Most Soulver expressions work, including line references in exported text. For a trip,
+                  put <code>@from</code> before the start date and <code>@to</code> before the end date on
+                  separate lines.
+                </p>
+              </div>
+            </details>
+            <details>
+              <summary>How do I check spelling?</summary>
+              <div>
+                <p>
+                  Choose <b>Check Spelling</b> in the View menu. Calculon uses the built-in spell checker
+                  on Windows and Hunspell on Linux and macOS. See how to
+                  <a href="https://github.com/sprytnyk/calculon#spell-check">install English and Ukrainian
+                  dictionaries</a>.
+                </p>
+              </div>
+            </details>
           </div>
         </div>
       </section>
@@ -408,10 +224,11 @@
     <footer>
       <div class="wrap">
         <div class="links">
+          <a class="brand" href="./"><img src="assets/icon.png" alt="" />Calculon</a>
           <a href="https://github.com/sprytnyk/calculon">GitHub</a>
           <a href="https://github.com/sprytnyk/calculon/releases">Releases</a>
           <a href="https://github.com/sprytnyk/calculon/blob/main/LICENSE">MIT licence</a>
-          <a href="uk/" data-lang="uk" hreflang="uk" lang="uk">🇺🇦 Українською</a>
+          <a href="uk/" data-lang="uk" hreflang="uk" lang="uk">Українською</a>
         </div>
         <p>
           Made by <a href="https://sprytnyk.dev">sprytnyk</a>. Calculon is a Futurama character ©
@@ -423,6 +240,6 @@
     </footer>
 
     <script src="assets/sheets.js"></script>
-    <script src="assets/site.js?v=2"></script>
+    <script src="assets/site.js?v=4"></script>
   </body>
 </html>
