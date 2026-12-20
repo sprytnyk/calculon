@@ -95,7 +95,7 @@ code { color: var(--ink); font: .9em var(--mono); overflow-wrap: anywhere; }
   gap: 8px;
   padding: 12px 20px;
   line-height: 1.5;
-  background: var(--fill);
+  background: var(--light-palette, #1d4ed8) var(--dark-palette, #3364e2);
   border-radius: 8px;
   color: var(--on-fill);
   font-weight: 600;
@@ -504,11 +504,13 @@ footer p + p { margin-top: 8px; text-wrap: balance; }
   .lead { font-size: 1.08rem; }
   .downloads:has(a + a) + .download-note { min-height: 2lh; }
 }
-@media (max-width: 840px) {
-  .wrap { max-width: 620px; }
+@media (max-width: 940px) {
   .top .wrap { min-height: 68px; gap: 12px; }
   nav .optional { display: none; }
   .langs { padding-left: 12px; }
+}
+@media (max-width: 840px) {
+  .wrap { max-width: 620px; }
   .split, .faq { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   h1 { font-size: clamp(1.875rem, 8.4vw, 3.5rem); }
 }
