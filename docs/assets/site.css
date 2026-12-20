@@ -19,7 +19,7 @@
   --ink: var(--light-palette, #111d34) var(--dark-palette, #f1f5fd);
   --copy: var(--light-palette, #4a5b74) var(--dark-palette, #b6c4da);
   --link: var(--light-palette, #1d4ed8) var(--dark-palette, #8cb4ff);
-  --shadow: 0 2px 6px #0f172a12, 0 18px 38px -14px #0f172a55;
+  --shadow: 0 8px 24px #0001;
   font: 100%/1.6 system-ui, sans-serif;
   color: var(--ink);
   background: var(--page);
@@ -39,28 +39,28 @@ button, select, summary { cursor: pointer; }
 .top .wrap { min-height: 80px; gap: 20px; }
 .top a, .links a { color: inherit; text-decoration: none; }
 .top a:hover, .links a:hover, .langs [aria-current] { color: var(--link); }
-.brand { gap: 9px; font-size: 1.4rem; font-weight: 750; letter-spacing: -.04em; }
+.brand { gap: 8px; font-size: 1.25rem; font-weight: 600; }
 .brand img { width: 40px; height: 40px; }
-nav { margin-left: auto; gap: 32px; font-size: .95rem; font-weight: 550; }
+nav { margin-left: auto; gap: 32px; font-size: .95rem; font-weight: 500; }
 .langs {
   gap: 12px;
   padding-left: 24px;
   border-left: 1px solid var(--border);
-  font-size: .82rem;
-  font-weight: 650;
+  font-size: .875rem;
+  font-weight: 600;
 }
 .theme-toggle {
   border: 0;
   color: inherit;
   background: transparent;
-  padding: 8px;
+  padding: 10px;
   border-radius: 8px;
 }
 .theme-toggle:hover { background: var(--desk); }
 .theme-toggle svg {
   display: block;
-  width: 21px;
-  height: 21px;
+  width: 20px;
+  height: 20px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
@@ -82,24 +82,24 @@ nav { margin-left: auto; gap: 32px; font-size: .95rem; font-weight: 550; }
   padding: clamp(48px, 5vw, 64px) 0;
 }
 .intro { max-width: 860px; margin: auto; text-align: center; }
-h1, h2, h3 { line-height: 1.12; letter-spacing: -.04em; }
-h1 { font-size: clamp(2.1rem, 4.4vw, 3.65rem); line-height: 1.05; letter-spacing: -.055em; text-wrap: balance; }
-h2 { font-size: clamp(2rem, 3.2vw, 2.8rem); }
+h1, h2, h3 { line-height: 1.12; font-weight: 600; text-wrap: balance; }
+h1 { font-size: clamp(2.1rem, 4.4vw, 3.625rem); line-height: 1.08; letter-spacing: -.03em; }
+h2 { font-size: clamp(2rem, 3.2vw, 2.625rem); letter-spacing: -.02em; }
 h2 + p { margin-top: 16px; }
-h3 { margin: 28px 0 8px; font-size: 1.18rem; letter-spacing: -.02em; }
+h3 { margin: 32px 0 8px; font-size: 1.18rem; }
 p, figcaption, footer { color: var(--copy); }
 .lead { max-width: 640px; font-size: 1.18rem; margin: 16px auto 24px; text-wrap: balance; }
 code { color: var(--ink); font: .9em var(--mono); overflow-wrap: anywhere; }
 .downloads { justify-content: center; flex-wrap: wrap; gap: 12px 20px; }
 .button {
-  gap: 10px;
-  padding: 14px 22px;
+  gap: 8px;
+  padding: 12px 20px;
+  line-height: 1.5;
   background: var(--fill);
-  border-radius: 10px;
+  border-radius: 8px;
   color: var(--on-fill);
-  font-weight: 650;
+  font-weight: 600;
   text-decoration: none;
-  box-shadow: inset 0 1px 0 #ffffff30, 0 2px 4px #172f5b20;
 }
 .button:hover { background: #193fac; }
 .primary:only-child::before, .primary:first-child:nth-last-child(2)::before {
@@ -109,14 +109,14 @@ code { color: var(--ink); font: .9em var(--mono); overflow-wrap: anywhere; }
   background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-.downloads:has(.button + .button) .button { padding: 12px 16px; }
+.downloads:has(.button + .button) .button { padding-inline: 16px; }
 .download-note, figcaption { font-size: .88rem; margin-top: 12px; }
-figcaption { text-align: center; }
+figcaption { text-align: center; text-wrap: balance; }
 .icon {
   display: inline-block;
   flex: none;
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   mask: center / contain no-repeat;
 }
 
@@ -125,7 +125,7 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
 /* The app window */
 .window {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--bg);
   box-shadow: var(--shadow);
   color: var(--text);
@@ -186,8 +186,8 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
 }
 .menubar {
   display: flex;
-  gap: 18px;
-  padding: 4px 14px;
+  gap: 16px;
+  padding: 4px 16px;
   background: var(--sidebar);
   font-size: 14px;
   color: var(--label);
@@ -195,25 +195,26 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
 .window-body {
   display: grid;
   grid-template-columns: min(27%, 220px) minmax(0, 1fr);
-  min-height: 330px;
+  min-height: 344px;
 }
 .side {
   background: var(--sidebar);
   border-right: 1px solid var(--border);
-  padding: 8px 6px;
+  padding: 8px;
   font-size: 13px;
 }
 .side .row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px;
-  border-radius: 5px;
+  min-height: 32px;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
   line-height: 1.35;
   color: var(--label);
 }
 .side .row.child {
-  padding-left: 14px;
+  padding-left: 20px;
 }
 /* sheets open on a click; directories, Help and Trash are plain labels */
 .side button.row {
@@ -238,14 +239,14 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
   color: var(--heading);
 }
 .side .gap {
-  height: 10px;
+  height: 8px;
 }
 /* as in the app: the total in the middle, in the answers' colour */
 .statusbar {
   display: flex;
   justify-content: center;
   gap: 16px;
-  padding: 5px 14px;
+  padding: 6px 16px;
   background: var(--sidebar);
   border-top: 1px solid var(--border);
   font-size: 14px;
@@ -259,11 +260,11 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
 }
 .statusbar .side-toggle {
   position: absolute;
-  left: 6px;
+  left: 8px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
-  padding: 2px 4px;
+  padding: 6px;
   border: 0;
   border-radius: 4px;
   background: none;
@@ -274,10 +275,6 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
 }
 .statusbar .side-toggle:focus-visible {
   outline: 2px solid var(--accent);
-}
-.statusbar .side-toggle .icon {
-  width: 18px;
-  height: 18px;
 }
 .window.no-side .window-body {
   grid-template-columns: minmax(0, 1fr);
@@ -298,7 +295,7 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
     grid-template-columns: minmax(0, 1fr);
     min-height: 14rem;
   }
-  .titlebar { height: 46px; gap: 10px; }
+  .titlebar { height: 48px; gap: 8px; }
   .titlebar select {
     display: block;
     font: inherit;
@@ -306,8 +303,8 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
     background: var(--surface);
     color: var(--text);
     border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 5px;
+    border-radius: 6px;
+    padding: 6px 8px;
   }
   .titlebar .dots,
   .side,
@@ -343,7 +340,7 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
 }
 .line .ans {
   text-align: right;
-  padding-inline: 5px 9px;
+  padding-inline: 4px 12px;
   border-left: 1px solid var(--border);
   color: var(--result);
   overflow-wrap: anywhere;
@@ -435,9 +432,9 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
 .ctxmenu .item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 3px 8px;
-  border-radius: 5px;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
 }
 .ctxmenu .item.hl {
   background: var(--selection);
@@ -454,7 +451,7 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
 .ctxmenu hr {
   border: 0;
   border-top: 1px solid var(--border);
-  margin: 4px 6px;
+  margin: 4px 8px;
 }
 @container (max-width: 650px) {
   .ctxmenu {
@@ -472,7 +469,7 @@ section .wrap { padding: clamp(56px, 7vw, 96px) 0; }
   display: block;
   width: 100%;
   height: auto;
-  border-radius: 10px;
+  border-radius: 8px;
   box-shadow: var(--shadow);
 }
 .faq {
@@ -494,13 +491,14 @@ summary {
 summary::-webkit-details-marker { display: none; }
 summary::after { content: "+"; color: var(--link); font: 1.5rem/1 monospace; }
 details[open] summary::after { content: "−"; }
-details p { padding-bottom: 18px; max-width: 68ch; overflow-wrap: anywhere; }
+details p { padding-bottom: 20px; max-width: 68ch; overflow-wrap: anywhere; }
 footer { border-top: 1px solid var(--border); font-size: .88rem; }
 footer .wrap { padding: 32px 0; }
 .links { gap: 12px 24px; flex-wrap: wrap; margin-bottom: 16px; }
 .links .brand { font-size: 1.1rem; color: var(--ink); }
-.links .brand img { width: 30px; height: 30px; }
+.links .brand img { width: 32px; height: 32px; }
 .links [data-lang] { margin-left: auto; }
+footer p + p { margin-top: 8px; text-wrap: balance; }
 
 @media (max-width: 960px) {
   .lead { font-size: 1.08rem; }
@@ -512,15 +510,17 @@ footer .wrap { padding: 32px 0; }
   nav .optional { display: none; }
   .langs { padding-left: 12px; }
   .split, .faq { grid-template-columns: minmax(0, 1fr); gap: 32px; }
-  h1 { font-size: clamp(1.95rem, 9vw, 3.5rem); }
+  h1 { font-size: clamp(1.875rem, 8.4vw, 3.5rem); }
 }
 @media (max-width: 480px) {
-  .top .wrap { gap: 6px; }
-  .brand { gap: 5px; font-size: 1.15rem; }
+  .top .wrap { gap: 8px; }
+  .brand { font-size: 1.125rem; }
   .brand img { width: 32px; height: 32px; }
   nav { display: none; }
   .langs { margin-left: auto; border: 0; }
-  .links [data-lang] { margin-left: 0; }
+  .links { display: grid; grid-template-columns: auto auto 1fr; justify-items: start; }
+  .links .brand { grid-column: span 2; }
+  .links [data-lang] { grid-area: 1 / 3; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
