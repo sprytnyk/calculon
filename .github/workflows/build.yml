@@ -1,8 +1,5 @@
 name: Release builds
 
-# Pushing a vX.Y.Z tag builds a release. A manual run builds test binaries with a
-# 0.0.0.dev0+... version. Builds stay as run artifacts; the GitHub release is made
-# locally with the release skill, which signs SHA256SUMS.
 on:
   push:
     tags: ["v*"]
@@ -87,8 +84,10 @@ jobs:
       - name: Write version
         id: version
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-        run: echo "version=$(uv run --no-sync python scripts/write_version.py $TAG)" >> "$GITHUB_OUTPUT"
+          TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: |
+          version=$(uv run --no-sync python scripts/write_version.py "$TAG")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Build
         env:
           CALCULON_TARGET_ARCH: ${{ matrix.mac_arch }}
@@ -155,44 +154,39 @@ jobs:
           uv run --no-sync pytest -n 0 -v -rs 2>&1 | tee "$RUNNER_TEMP/windows-spelling.log"
           # a runner without Windows' English dictionary would skip it, not fail it
           grep -q "test_real_windows_english PASSED" "$RUNNER_TEMP/windows-spelling.log"
-      - name: Self-test the build
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            ./dist/calculon/calculon.exe --self-test
-          elif [ "$RUNNER_OS" = "macOS" ]; then
-            # PyInstaller signs the app ad hoc. Apple Silicon Macs refuse to start an unsigned app.
-            codesign --verify --deep --strict --verbose=2 dist/Calculon.app
-            plutil -p dist/Calculon.app/Contents/Info.plist
-            test -f dist/Calculon.app/Contents/Resources/icon.icns
-            ./dist/Calculon.app/Contents/MacOS/calculon --version
-            out=$(./dist/Calculon.app/Contents/MacOS/calculon --self-test)
-            echo "$out"
-            # the self-test checks a word in each language; this makes sure it found both
-            grep -qx "spell check: en (en_US), uk (uk_UA)" <<< "$out"
-          else
-            ./dist/calculon/calculon --version
-            ./dist/calculon/calculon --self-test
-          fi
-      - name: Package
+      - name: Create the archive and test the unpacked app
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          mkdir -p out
+          mkdir out check
           name="calculon_${VERSION}_${{ matrix.target }}"
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp LICENSE dist/calculon/
             (cd dist/calculon && 7z a -tzip "../../out/$name.zip" calculon.exe _internal LICENSE)
+            7z x "out/$name.zip" -ocheck
+            ./check/calculon.exe --self-test
           elif [ "$RUNNER_OS" = "macOS" ]; then
             # ditto zips the app like Finder does and keeps its symlinks and signature
             mkdir -p "pack/$name"
             ditto dist/Calculon.app "pack/$name/Calculon.app"
             cp LICENSE "pack/$name/"
             ditto -c -k --keepParent "pack/$name" "out/$name.zip"
+            ditto -x -k "out/$name.zip" check
+            app="check/$name/Calculon.app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            plutil -p "$app/Contents/Info.plist"
+            test -f "$app/Contents/Resources/icon.icns"
+            test "$("$app/Contents/MacOS/calculon" --version)" = "calculon $VERSION"
+            "$app/Contents/MacOS/calculon" --self-test | tee self-test.log
+            grep -Fxq "spell check: en (en_US), uk (uk_UA)" self-test.log
           else
             cp LICENSE dist/calculon/
             tar -czf "out/$name.tar.gz" -C dist/calculon calculon _internal LICENSE
+            tar -xzf "out/$name.tar.gz" -C check
+            test "$(./check/calculon --version)" = "calculon $VERSION"
+            ./check/calculon --self-test | tee self-test.log
+            grep -Fxq "calculon $VERSION self-test: ok" self-test.log
           fi
-          ls -l out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
@@ -207,11 +201,24 @@ jobs:
         with:
           path: parts
           merge-multiple: true
-      - name: Checksums
+      - name: Check the four archives and write checksums
+        working-directory: parts
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          cd parts
-          sha256sum calculon_* > SHA256SUMS
-          cat SHA256SUMS
+          archives=(
+            "calculon_${VERSION}_linux_x64.tar.gz"
+            "calculon_${VERSION}_macos_arm64.zip"
+            "calculon_${VERSION}_macos_x64.zip"
+            "calculon_${VERSION}_windows_x64.zip"
+          )
+          files=(*)
+          test "${#files[@]}" -eq "${#archives[@]}"
+          for archive in "${archives[@]}"; do
+            test -s "$archive"
+          done
+          sha256sum "${archives[@]}" > SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: calculon_${{ needs.build.outputs.version }}
