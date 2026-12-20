@@ -4,10 +4,10 @@ description = "A notepad that calculates as you type. Available for Linux, Windo
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "sprytnyk.dev" }]
-requires-python = ">=3.14,<3.16"
+requires-python = ">=3.14.11,<3.16"
 version = "0"  # real version comes from the git tag, see scripts/write_version.py
 dependencies = [
-    "PySide6-Essentials>=6.12",
+    "PySide6-Essentials>=6.12.1",
     "pint>=0.26",
     "python-dateutil>=4.0",
     "side-vim>=0.3.0",
