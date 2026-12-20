@@ -37,6 +37,10 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+if sys.platform == "win32":
+    qt_openssl = {"qopensslbackend.dll", "libcrypto-3-x64.dll", "libssl-3-x64.dll"}
+    a.binaries = [item for item in a.binaries if Path(item[0]).name.lower() not in qt_openssl]
+
 pyz = PYZ(a.pure)
 
 exe_options = dict(

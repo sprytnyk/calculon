@@ -187,6 +187,21 @@ jobs:
             ./check/calculon --self-test | tee self-test.log
             grep -Fxq "calculon $VERSION self-test: ok" self-test.log
           fi
+      - name: Check that the unpacked Qt plugins support Schannel
+        if: runner.os == 'Windows'
+        run: |
+          uv run --no-sync python - <<'PY'
+          from pathlib import Path
+
+          from PySide6.QtCore import QCoreApplication
+          from PySide6.QtNetwork import QSslSocket
+
+          app = QCoreApplication([])
+          app.setLibraryPaths([str(Path("check/_internal/PySide6/plugins").resolve(strict=True))])
+          backend = QSslSocket.activeBackend()
+          if backend != "schannel" or not QSslSocket.supportsSsl():
+              raise SystemExit(f"Expected working Schannel in the archive, got {backend!r}")
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
