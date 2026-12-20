@@ -88,36 +88,18 @@ jobs:
         run: |
           version=$(uv run --no-sync python scripts/write_version.py "$TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install Linux runtime libraries and check Ubuntu's OpenSSL revision
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libegl1 libgl1 libssl3
+          version=$(dpkg-query -W -f='${Version}' libssl3:amd64)
+          echo "Ubuntu libssl3 $version"
+          dpkg --compare-versions "$version" ge 3.0.2-0ubuntu1.31
       - name: Build
         env:
           CALCULON_TARGET_ARCH: ${{ matrix.mac_arch }}
         run: uv run --no-sync pyinstaller calculon.spec --clean --noconfirm
-      - name: Check packaged OpenSSL versions
-        if: runner.os == 'Windows' || runner.os == 'macOS'
-        run: |
-          python - <<'PY'
-          import re
-          from pathlib import Path
-
-          libraries = [p for p in Path("dist").rglob("libcrypto*") if not p.is_symlink()]
-          if not libraries:
-              raise SystemExit("Packaged libcrypto missing")
-          for library in libraries:
-              banner = rb"OpenSSL (\d+\.\d+\.\d+) \d{1,2} [A-Z][a-z]{2} \d{4}"
-              versions = set(re.findall(banner, library.read_bytes()))
-              if not versions:
-                  raise SystemExit(f"Unknown OpenSSL version in {library}")
-              for version in versions:
-                  print(library, version.decode())
-                  if tuple(map(int, version.split(b"."))) < (3, 5, 10):
-                      raise SystemExit(f"Update OpenSSL in {library} to at least 3.5.10")
-          PY
-      - name: System libraries Qt loads at start (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          # PyInstaller leaves libEGL and libGL out on purpose: they come with the GPU driver
-          sudo apt-get update -q
-          sudo apt-get install -y -q libegl1 libgl1
       - name: Install Hunspell with MacPorts (Intel macOS)
         if: matrix.target == 'macos_x64'
         run: |
@@ -187,6 +169,8 @@ jobs:
             ./check/calculon --self-test | tee self-test.log
             grep -Fxq "calculon $VERSION self-test: ok" self-test.log
           fi
+      - name: Check OpenSSL in the unpacked archive
+        run: python scripts/check_openssl.py check
       - name: Check that the unpacked Qt plugins support Schannel
         if: runner.os == 'Windows'
         run: |
