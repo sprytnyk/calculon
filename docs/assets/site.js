@@ -118,6 +118,7 @@
 
   function contextMenu(box, sheet) {
     const menu = el("div", "ctxmenu");
+    menu.tabIndex = 0;
     sheet.suggestions.forEach((word, i) => {
       menu.append(el("div", `item suggestion${i === 0 ? " hl" : ""}`, word));
     });
@@ -139,17 +140,21 @@
       }
     }
     box.append(menu);
-    const word = box.querySelector(".miss");
-    if (word) {
-      const at = word.getBoundingClientRect();
-      const base = box.getBoundingClientRect();
-      const left = Math.min(at.left - base.left + 8, base.width - menu.offsetWidth - 8);
-      menu.style.left = `${Math.max(8, left)}px`;
-      menu.style.top = `${at.bottom - base.top + 6}px`;
-      // the menu is taller than the sheet: let the window grow so none of it is cut off
-      box.style.minHeight = `${at.bottom - base.top + 6 + menu.offsetHeight + 16}px`;
-    }
+    positionMenu(box);
     requestAnimationFrame(() => menu.classList.add("shown"));
+  }
+
+  function positionMenu(box) {
+    const menu = box.querySelector(".ctxmenu");
+    const word = box.querySelector(".miss");
+    if (!menu || !word) return;
+    const at = word.getBoundingClientRect();
+    const base = box.getBoundingClientRect();
+    const left = Math.min(at.left - base.left + 8, base.width - menu.offsetWidth - 8);
+    const top = at.bottom - base.top + 6;
+    menu.style.left = `${Math.max(8, left)}px`;
+    menu.style.top = `${top}px`;
+    box.style.minHeight = `${top + menu.offsetHeight + 16}px`;
   }
 
   // a click on a sheet in the sidebar opens it, like in the app; directories, Help and Trash
@@ -161,6 +166,15 @@
     DATA.ui.menus.forEach((name) => menubar.append(el("span", "", name)));
     const side = win.querySelector(".side");
     const box = win.querySelector(".sheet");
+    function closeMenu() {
+      box.querySelector(".ctxmenu")?.remove();
+      box.style.minHeight = "";
+    }
+    new ResizeObserver(() => requestAnimationFrame(() => positionMenu(box))).observe(box);
+    box.addEventListener("click", closeMenu);
+    win.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeMenu();
+    });
     const status = win.querySelector(".total");
     let timer;
     const picker = el("select");
@@ -290,38 +304,34 @@
     const os = system();
     if (!os) return;
     const buttons = document.querySelector(".downloads");
+    const all = buttons.querySelector("a");
+    all.className = "";
+    all.textContent = TEXT.all;
+    const platforms = {
+      linux: [["_linux_x64.tar.gz", TEXT.linux]],
+      windows: [["_windows_x64.zip", TEXT.windows]],
+      mac: [
+        ["_macos_arm64.zip", TEXT.mac_arm64],
+        ["_macos_x64.zip", TEXT.mac_x64],
+      ],
+    };
+    const links = platforms[os].map(([suffix, label]) => {
+      const link = el("a", "button primary", label);
+      link.href = all.href;
+      buttons.insertBefore(link, all);
+      return [suffix, link];
+    });
     let release;
     try {
       release = await latestRelease();
     } catch {
       return; // the buttons already point at the releases page
     }
-    const file = (suffix) => Object.entries(release.files).find(([name]) => name.endsWith(suffix))?.[1];
-    const links = {
-      linux: file("_linux_x64.tar.gz"),
-      windows: file("_windows_x64.zip"),
-      mac_arm64: file("_macos_arm64.zip"),
-      mac_x64: file("_macos_x64.zip"),
-    };
-    const main = {
-      linux: [["linux", TEXT.linux]],
-      windows: [["windows", TEXT.windows]],
-      mac: [
-        ["mac_arm64", TEXT.mac_arm64],
-        ["mac_x64", TEXT.mac_x64],
-      ],
-    }[os];
-    if (!main.some(([key]) => links[key])) return;
-    buttons.textContent = "";
-    for (const [key, label] of main) {
-      if (!links[key]) continue;
-      const a = el("a", "button primary", label);
-      a.href = links[key];
-      buttons.append(a);
+    for (const [suffix, link] of links) {
+      const file = Object.keys(release.files).find(name => name.endsWith(suffix));
+      if (file) link.href = release.files[file];
     }
-    const all = el("a", "", TEXT.all);
     all.href = release.url;
-    buttons.append(all);
     document.querySelector(".download-note").prepend(`${release.tag} · `);
   }
 

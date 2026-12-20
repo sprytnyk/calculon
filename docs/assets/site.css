@@ -79,17 +79,18 @@ nav { margin-left: auto; gap: 32px; font-size: .95rem; font-weight: 550; }
 .hero {
   background: radial-gradient(circle, var(--dots) .8px, transparent 1px) center / 18px 18px, var(--desk);
   border-bottom: 1px solid var(--border);
-  padding: clamp(64px, 7vw, 100px) 0;
+  padding: clamp(48px, 5vw, 64px) 0;
 }
+.intro { max-width: 860px; margin: auto; text-align: center; }
 h1, h2, h3 { line-height: 1.12; letter-spacing: -.04em; }
 h1 { font-size: clamp(2.1rem, 4.4vw, 3.65rem); line-height: 1.05; letter-spacing: -.055em; text-wrap: balance; }
 h2 { font-size: clamp(2rem, 3.2vw, 2.8rem); }
 h2 + p { margin-top: 16px; }
 h3 { margin: 28px 0 8px; font-size: 1.18rem; letter-spacing: -.02em; }
 p, figcaption, footer { color: var(--copy); }
-.lead { max-width: 39ch; font-size: 1.18rem; margin: 24px 0 32px; }
+.lead { max-width: 640px; font-size: 1.18rem; margin: 16px auto 24px; text-wrap: balance; }
 code { color: var(--ink); font: .9em var(--mono); overflow-wrap: anywhere; }
-.downloads { flex-wrap: wrap; gap: 12px 20px; }
+.downloads { justify-content: center; flex-wrap: wrap; gap: 12px 20px; }
 .button {
   gap: 10px;
   padding: 14px 22px;
@@ -119,7 +120,7 @@ figcaption { text-align: center; }
   mask: center / contain no-repeat;
 }
 
-figure { container-type: inline-size; }
+figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw, 56px) auto 0; }
 .titlebar select { display: none; }
 /* The app window */
 .window {
@@ -193,8 +194,8 @@ figure { container-type: inline-size; }
 }
 .window-body {
   display: grid;
-  grid-template-columns: 27% minmax(0, 1fr);
-  min-height: 270px;
+  grid-template-columns: min(27%, 220px) minmax(0, 1fr);
+  min-height: 330px;
 }
 .side {
   background: var(--sidebar);
@@ -295,7 +296,7 @@ figure { container-type: inline-size; }
 @container (max-width: 545px) {
   .window-body {
     grid-template-columns: minmax(0, 1fr);
-    min-height: 224px;
+    min-height: 14rem;
   }
   .titlebar { height: 46px; gap: 10px; }
   .titlebar select {
@@ -403,6 +404,7 @@ figure { container-type: inline-size; }
   text-underline-offset: 4px;
 }
 @container (max-width: 420px) {
+  .window-body { min-height: 17rem; }
   .line { grid-template-columns: 1.9em minmax(0, 1fr) 33%; }
   .line .ans { padding-inline: 4px; }
 }
@@ -411,6 +413,7 @@ figure { container-type: inline-size; }
 .ctxmenu {
   position: absolute;
   z-index: 2;
+  max-width: calc(100% - 16px);
   min-width: 250px;
   padding: 4px;
   background: var(--surface);
@@ -424,7 +427,6 @@ figure { container-type: inline-size; }
   transition:
     opacity 0.2s,
     transform 0.2s;
-  pointer-events: none;
 }
 .ctxmenu.shown {
   opacity: 1;
@@ -502,18 +504,15 @@ footer .wrap { padding: 32px 0; }
 
 @media (max-width: 960px) {
   .lead { font-size: 1.08rem; }
+  .downloads:has(a + a) + .download-note { min-height: 2lh; }
 }
 @media (max-width: 840px) {
   .wrap { max-width: 620px; }
   .top .wrap { min-height: 68px; gap: 12px; }
   nav .optional { display: none; }
   .langs { padding-left: 12px; }
-  .hero { padding: 48px 0; }
   .split, .faq { grid-template-columns: minmax(0, 1fr); gap: 32px; }
-  .intro { text-align: center; }
   h1 { font-size: clamp(1.95rem, 9vw, 3.5rem); }
-  .lead { margin: 16px auto 24px; }
-  .downloads { justify-content: center; }
 }
 @media (max-width: 480px) {
   .top .wrap { gap: 6px; }
