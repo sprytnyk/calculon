@@ -57,7 +57,7 @@
       // a browser set to Ukrainian goes to the Ukrainian page, unless the visitor picked English
       try {
         const first = (navigator.languages || [navigator.language])[0] || "";
-        if (!localStorage.getItem("lang") && /^uk\b/i.test(first)) location.replace("uk/");
+        if (!localStorage.getItem("lang") && /^uk\b/i.test(first)) location.replace("uk/" + location.hash);
       } catch {
         // no storage: stay on English
       }
