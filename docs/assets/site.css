@@ -70,12 +70,6 @@ nav { margin-left: auto; gap: 32px; font-size: .95rem; font-weight: 500; }
 .theme-toggle[data-next-theme="dark"] .sun,
 .theme-toggle[data-next-theme="light"] .moon { display: none; }
 
-.split {
-  display: grid;
-  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
-  align-items: center;
-  gap: 5%;
-}
 .hero {
   background: radial-gradient(circle, var(--dots) .8px, transparent 1px) center / 18px 18px, var(--desk);
   border-bottom: 1px solid var(--border);
@@ -85,7 +79,7 @@ nav { margin-left: auto; gap: 32px; font-size: .95rem; font-weight: 500; }
 h1, h2, h3 { line-height: 1.12; font-weight: 600; text-wrap: balance; }
 h1 { font-size: clamp(2.1rem, 4.4vw, 3.625rem); line-height: 1.08; letter-spacing: -.03em; }
 h2 { font-size: clamp(2rem, 3.2vw, 2.625rem); letter-spacing: -.02em; }
-h2 + p { margin-top: 16px; }
+section h2 { max-width: 90%; }
 h3 { margin: 32px 0 8px; font-size: 1.18rem; }
 p, figcaption, footer { color: var(--copy); }
 .lead { max-width: 640px; font-size: 1.18rem; margin: 16px auto 24px; text-wrap: balance; }
@@ -463,20 +457,12 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
   }
 }
 
-section .wrap { padding: clamp(56px, 7vw, 96px) 0; }
-.features a { cursor: zoom-in; }
-.features img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 8px;
-  box-shadow: var(--shadow);
-}
-.faq {
+section .wrap {
+  padding: clamp(56px, 7vw, 96px) 0;
   display: grid;
-  grid-template-columns: 1fr 2fr;
-  border-top: 1px solid var(--border);
+  grid-template-columns: 1fr minmax(0, 2fr);
 }
+.faq { border-top: 1px solid var(--border); }
 details + details { border-top: 1px solid var(--border); }
 summary {
   display: flex;
@@ -510,7 +496,7 @@ footer p a { text-decoration: underline; }
 }
 @media (max-width: 840px) {
   .wrap { max-width: 620px; }
-  .split, .faq { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  section .wrap { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   h1 { font-size: clamp(1.875rem, 8.4vw, 3.5rem); }
   .credits { width: 100%; }
 }

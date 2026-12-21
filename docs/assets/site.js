@@ -60,8 +60,6 @@
     const toggle = document.querySelector('[data-theme-toggle="site"]');
     if (!toggle) return;
     const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
-    const preview = document.querySelector(".features picture");
-    const lightImage = preview.querySelector("source");
 
     function render() {
       const theme = site.dataset.theme || (systemTheme.matches ? "dark" : "light");
@@ -71,8 +69,6 @@
       toggle.setAttribute("aria-label", label);
       toggle.title = label;
       toggle.hidden = false;
-      lightImage.media = dark ? "not all" : "all";
-      preview.parentElement.href = dark ? preview.querySelector("img").src : lightImage.srcset;
     }
 
     toggle.addEventListener("click", () => {
