@@ -7,7 +7,7 @@
   square picture.
 
 Light-mode files end in -light. The screenshots sit on soft glows of the theme's
-colours. The link previews are 1200 x 630, the size sites show them at.
+colours. The link previews are 2400 x 1260.
 
 Run with: make gif (needs ffmpeg)
 
@@ -47,13 +47,13 @@ from calculon.ui.main_window import WELCOME, MainWindow
 from calculon.ui.theme import GLACIER_DARK, GLACIER_LIGHT, Theme
 
 DOCS = Path(__file__).resolve().parent.parent / "docs"
-# the same as the old screenshots, a 1414 x 863 window on a screen scaled to 120%
-SCALE = 1.2
+SCALE = 2
 SIZE = (1178, 719)
-# the link previews' size, then for every picture the space around the window and its corners
-PREVIEW = (1200, 630)
-MARGIN = 48
-RADIUS = 10
+PREVIEW = (2400, 1260)
+MARGIN = 48 * SCALE
+RADIUS = 10 * SCALE
+SMALL = 540
+SQUARE = SMALL * SCALE + 2 * MARGIN
 # 4 x 4 ordered dither, what each pixel adds before it's rounded down to 8 bits
 BAYER = [
     [(n + 0.5) / 16 for n in row]
@@ -148,10 +148,10 @@ SHOTS = [
         "en",
         "Short.txt",
         SHORT,
-        size=(540, 540),  # room for the full hotel line
+        size=(SMALL, SMALL),
         focus=True,
         results_width=135,
-        picture=(744, 744),  # the 648 px window at full size, with MARGIN on every side
+        picture=(SQUARE, SQUARE),
     ),
 ]
 
@@ -245,7 +245,6 @@ def screenshot(directory: Path, shot: Shot, theme: Theme) -> QImage:
     try:
         settle()
         image = window.grab().toImage()
-        # The grab says it's at 120% (SCALE), so QPainter would draw it 1/1.2 the size.
         image.setDevicePixelRatio(1)
         return image
     finally:
@@ -319,8 +318,8 @@ def framed(window: QImage, size: tuple[int, int], theme: Theme) -> QImage:
     item = scene.addPixmap(QPixmap.fromImage(rounded))
     item.setPos(QPointF((size[0] - shown.width()) / 2, (size[1] - shown.height()) / 2))
     shadow = QGraphicsDropShadowEffect()
-    shadow.setBlurRadius(48)
-    shadow.setOffset(0, 14)
+    shadow.setBlurRadius(48 * SCALE)
+    shadow.setOffset(0, 14 * SCALE)
     shadow.setColor(QColor(0, 0, 0, 140 if theme.is_dark else 75))
     item.setGraphicsEffect(shadow)
     out = QImage(*size, QImage.Format.Format_RGB32)
