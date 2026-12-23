@@ -10,6 +10,15 @@ from . import icons
 from .editor import SheetEdit
 
 
+def search_field(name: str) -> QLineEdit:
+    field = QLineEdit()
+    field.setObjectName(name)
+    field.textChanged.connect(
+        lambda: field.setClearButtonEnabled(True), Qt.ConnectionType.SingleShotConnection
+    )
+    return field
+
+
 class FindBar(QWidget):
     def __init__(self, editor: SheetEdit, tr: Callable[..., str]):
         super().__init__()
@@ -23,9 +32,7 @@ class FindBar(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 6, 10, 6)
         layout.setSpacing(4)
-        self.field = QLineEdit()
-        self.field.setObjectName("findField")
-        self.field.setClearButtonEnabled(True)
+        self.field = search_field("findField")
         self.field.textChanged.connect(self._search)
         self.field.installEventFilter(self)
         self.count = QLabel()

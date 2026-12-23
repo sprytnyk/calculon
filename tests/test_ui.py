@@ -31,6 +31,7 @@ from PySide6.QtGui import (
     QFontMetrics,
     QGuiApplication,
     QHelpEvent,
+    QIcon,
     QImage,
     QInputMethodEvent,
     QKeyEvent,
@@ -50,8 +51,10 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QStyle,
+    QStyledItemDelegate,
     QStyleOptionFocusRect,
     QStyleOptionViewItem,
+    QToolButton,
     QToolTip,
     QWidget,
 )
@@ -725,11 +728,16 @@ def test_failed_directory_trash_restores_watches(window, monkeypatch) -> None:
 
 
 def test_search_filters_sheets(window, app) -> None:
+    assert not window.sidebar.search.isClearButtonEnabled()
     window.store.create_sheet("", "Holiday", "flights $400")
     window.sidebar.search.setText("flights")
     pump(app)
     tree = window.sidebar.tree
     assert [tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())] == ["Holiday"]
+    clear = window.sidebar.search.findChild(QToolButton)
+    assert clear.isVisible()
+    clear.click()
+    assert not window.sidebar.search.text()
 
 
 def test_sidebar_watches_only_real_sheet_directories(window, tmp_path: Path) -> None:
@@ -950,6 +958,27 @@ def test_icons_are_coloured_from_the_start(window) -> None:
         if QColor.fromRgba(image.pixel(x, y)).alpha() == 255
     }
     assert icons.color_for("quit") in colours
+
+
+def test_icons_render_only_requested_sizes(app, monkeypatch) -> None:
+    renders = []
+    render = icons.QSvgRenderer.render
+
+    def record(renderer, painter, rect):
+        renders.append(painter.device().width())
+        render(renderer, painter, rect)
+
+    monkeypatch.setattr(icons.QSvgRenderer, "render", record)
+    icon = icons._icon("save", "#123456")
+    assert not renders
+    size = QSize(20, 20)
+    normal = icon.pixmap(size, 1.0)
+    assert normal.size() == size
+    assert icon.pixmap(size, 1.0, QIcon.Mode.Disabled).toImage() != normal.toImage()
+    large = icon.pixmap(size, 2.0)
+    assert large.size() == QSize(40, 40)
+    assert large.devicePixelRatio() == 2.0
+    assert renders == [20, 40]
 
 
 def test_sidebar_toggle_keeps_the_tick_and_survives_a_restart(window, app, open_window) -> None:
@@ -1256,6 +1285,8 @@ def test_settings_dialog_round_trip(window) -> None:
     pages = [dlg.nav.item(i).text() for i in range(dlg.nav.count())]
     assert pages == ["General", "Appearance", "Numbers", "Exchange Rates", "Spell Check", "Vim"]
     assert dlg.pages.count() == len(pages)
+    assert dlg.font_size.lineEdit().textMargins().left() == 10
+    assert isinstance(dlg.language.itemDelegate(), QStyledItemDelegate)
     assert dlg.number_style.count() == 4
     assert dlg.time_format.count() == 2
     assert dlg.number_style.currentData() == prefs.number_style
@@ -1819,8 +1850,10 @@ def test_find_in_sheet(window, app) -> None:
     pump(app)
     bar = window.find_bar
     bar.open()
+    assert not bar.field.isClearButtonEnabled()
     bar.field.setText("RENT")  # any case
     pump(app)
+    assert bar.field.findChild(QToolButton).isVisible()
     assert window.editor.match_count() == (1, 2)
     assert bar.count.text() == "1 of 2"
     bar.step()

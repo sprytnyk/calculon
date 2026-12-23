@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QStackedWidget,
+    QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
@@ -119,6 +120,10 @@ class Card(QFrame):
         self._row = 0
 
     def add(self, label: str, control: QWidget | QHBoxLayout, hint: str = "") -> None:
+        if isinstance(control, QSpinBox):
+            control.lineEdit().setTextMargins(10, 0, 0, 0)
+        elif isinstance(control, QComboBox):
+            control.setItemDelegate(QStyledItemDelegate(control))
         column = 1 if label else 0
         span = 1 if label else 2
         if label:

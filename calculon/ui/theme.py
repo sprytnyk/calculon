@@ -2,17 +2,13 @@
 
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
-    QAbstractSpinBox,
     QApplication,
-    QComboBox,
-    QLineEdit,
     QProxyStyle,
     QPushButton,
     QStyle,
-    QStyledItemDelegate,
     QStyleFactory,
 )
 
@@ -364,7 +360,6 @@ def apply(app: QApplication, theme: Theme) -> None:
         """ + controls_stylesheet(theme)
     if app.styleSheet() != css:
         app.setStyleSheet(css)
-    install_input_margins(app)
 
 
 def controls_stylesheet(t: Theme) -> str:
@@ -427,33 +422,3 @@ def lighter(colour: str, amount: float = 0.1) -> str:
     c = QColor(colour)
     mix = [round(v + (255 - v) * amount) for v in (c.red(), c.green(), c.blue())]
     return QColor(*mix).name()
-
-
-class _InputMargins(QObject):
-    """Spin boxes keep their text off the left border, and dropdown rows get padding.
-
-    A spin box's text sits in an inner field that the stylesheet padding doesn't reach,
-    so the margin goes on that field directly when the widget is first shown.
-    """
-
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if event.type() == QEvent.Type.Show and isinstance(obj, QAbstractSpinBox):
-            edit = obj.findChild(QLineEdit)
-            if edit is not None and edit.textMargins().left() == 0:
-                edit.setTextMargins(10, 0, 0, 0)
-        if (
-            event.type() == QEvent.Type.Show
-            and isinstance(obj, QComboBox)
-            and not isinstance(obj.itemDelegate(), QStyledItemDelegate)
-        ):
-            obj.setItemDelegate(QStyledItemDelegate(obj))  # lets ::item padding apply
-        return False
-
-
-_filters: list[QObject] = []
-
-
-def install_input_margins(app: QApplication) -> None:
-    if not _filters:
-        _filters.append(_InputMargins(app))
-        app.installEventFilter(_filters[0])

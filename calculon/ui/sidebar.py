@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMenu,
     QStyle,
     QToolButton,
@@ -41,6 +40,7 @@ from PySide6.QtWidgets import (
 from ..settings import open_settings
 from ..storage import TRASH_DIR, Node, SheetStore
 from . import icons
+from .find_bar import search_field
 
 ROLE = Qt.ItemDataRole.UserRole
 # item kinds
@@ -152,9 +152,7 @@ class Sidebar(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 4)
         layout.setSpacing(6)
-        self.search = QLineEdit()
-        self.search.setObjectName("search")
-        self.search.setClearButtonEnabled(True)
+        self.search = search_field("search")
         self.search.textChanged.connect(lambda: self.rebuild())
         layout.addWidget(self.search)
         self.move_notice = QLabel()

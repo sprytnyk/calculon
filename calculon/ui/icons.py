@@ -3,11 +3,11 @@
 The SVGs in assets/icons are named after what they do here; SOURCES maps them back.
 """
 
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
+from PySide6.QtGui import QIcon, QIconEngine, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QMenu
 
@@ -138,18 +138,42 @@ def icon(name: str) -> QIcon:
 
 @cache
 def _icon(name: str, color: str) -> QIcon:
+    return QIcon(_IconEngine(name, color))
+
+
+class _IconEngine(QIconEngine):
+    def __init__(self, name: str, color: str):
+        super().__init__()
+        self.name = name
+        self.color = color
+
+    def clone(self):
+        return _IconEngine(self.name, self.color)
+
+    def paint(self, painter, rect, mode, state):
+        scale = painter.device().devicePixelRatioF()
+        icon = self._render(rect.size() * scale)
+        icon.paint(painter, rect, Qt.AlignmentFlag.AlignCenter, mode, state)
+
+    def pixmap(self, size, mode, state):
+        return self._render(size).pixmap(size, 1.0, mode, state)
+
+    def scaledPixmap(self, size, mode, state, scale):
+        return self._render(size * scale).pixmap(size, scale, mode, state)
+
+    def _render(self, size: QSize) -> QIcon:
+        return _raster(self.name, self.color, min(size.width(), size.height()))
+
+
+@lru_cache(maxsize=256)
+def _raster(name: str, color: str, side: int) -> QIcon:
+    px = QPixmap(side, side)
+    px.fill(Qt.GlobalColor.transparent)
     renderer = QSvgRenderer(QByteArray(svg(name, color)))
-    out = QIcon()
-    # sizes up to 96 so menus stay sharp on 2x screens
-    for size in (16, 20, 24, 32, 40, 48, 64, 96):
-        px = QPixmap(size, size)
-        px.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(px)
+    with QPainter(px) as painter:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        renderer.render(painter, QRectF(0, 0, size, size))
-        painter.end()
-        out.addPixmap(px)
-    return out
+        renderer.render(painter, QRectF(px.rect()))
+    return QIcon(px)
 
 
 ARROW_NAMES = ("caret_down", "caret_up")
