@@ -43,8 +43,9 @@ from PySide6.QtWidgets import (
 from calculon import rates
 from calculon.settings import open_settings
 from calculon.storage import SheetStore
-from calculon.ui.main_window import WELCOME, MainWindow
+from calculon.ui.main_window import MainWindow
 from calculon.ui.theme import GLACIER_DARK, GLACIER_LIGHT, Theme
+from calculon.workspace import WELCOME
 
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 SCALE = 2
@@ -176,7 +177,8 @@ def open_window(
     sheets = {**OTHER_SHEETS[lang], sheet: text}
     for rel, body in sheets.items():
         store.write(rel, body)
-    store.pin(next(iter(sheets)))
+    budget = next(iter(sheets))
+    store.pin(budget)
     qs = open_settings()
     for key, value in {
         "sheets_dir": str(directory),
@@ -190,7 +192,11 @@ def open_window(
     }.items():
         qs.setValue(key, value)
     qs.sync()
-    return MainWindow()
+    window = MainWindow()
+    if not focus:
+        window.open_sheet(budget)
+        window.open_sheet(sheet)
+    return window
 
 
 def settle() -> None:

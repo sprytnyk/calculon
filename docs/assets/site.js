@@ -16,6 +16,8 @@
       mac_arm64: "macOS · Apple Silicon",
       mac_x64: "macOS · Intel",
       all: "All downloads",
+      closeTab: "Close tab",
+      keepTab: "Double-click to keep this tab open",
       toLight: "Switch to the light theme",
       toDark: "Switch to the dark theme",
     },
@@ -25,6 +27,8 @@
       mac_arm64: "macOS · Apple Silicon",
       mac_x64: "macOS · Intel",
       all: "Усі завантаження",
+      closeTab: "Закрити вкладку",
+      keepTab: "Двічі клацніть, щоб залишити вкладку відкритою",
       toLight: "Увімкнути світлу тему",
       toDark: "Увімкнути темну тему",
     },
@@ -161,6 +165,7 @@
     const menubar = win.querySelector(".menubar");
     DATA.ui.menus.forEach((name) => menubar.append(el("span", "", name)));
     const side = win.querySelector(".side");
+    const tabs = win.querySelector(".tabs");
     const box = win.querySelector(".sheet");
     function closeMenu() {
       box.querySelector(".ctxmenu")?.remove();
@@ -191,9 +196,49 @@
     });
     status.parentElement.prepend(toggle);
 
+    function addTab(key, preview) {
+      const name = DATA.sheets[key].name;
+      const tab = el("div", preview ? "tab preview" : "tab");
+      tab.dataset.sheet = key;
+      const label = el("button", "tab-name", name);
+      label.type = "button";
+      label.title = preview ? TEXT.keepTab : name;
+      label.addEventListener("click", () => open(key));
+      label.addEventListener("dblclick", () => keepTab(key));
+      const close = el("button", "tab-close", "×");
+      close.type = "button";
+      close.title = TEXT.closeTab;
+      close.setAttribute("aria-label", `${TEXT.closeTab} ${name}`);
+      close.addEventListener("click", () => {
+        const next = tab.nextElementSibling || tab.previousElementSibling;
+        if (!next) return;
+        tab.remove();
+        if (picker.value === key) open(next.dataset.sheet);
+        tabs.querySelector("[aria-current]").focus({ preventScroll: true });
+      });
+      tab.append(label, close);
+      const previous = tabs.querySelector(".preview");
+      if (preview && previous) previous.replaceWith(tab);
+      else tabs.append(tab);
+      return tab;
+    }
+
+    function keepTab(key) {
+      const tab = tabs.querySelector(`[data-sheet="${key}"]`);
+      tab.classList.remove("preview");
+      tab.querySelector(".tab-name").title = DATA.sheets[key].name;
+    }
+
     function open(key, animate = false) {
       clearTimeout(timer);
       picker.value = key;
+      const tab = tabs.querySelector(`[data-sheet="${key}"]`) || addTab(key, true);
+      tabs.querySelector("[aria-current]")?.removeAttribute("aria-current");
+      tab.querySelector(".tab-name").setAttribute("aria-current", "true");
+      if (tab.offsetLeft < tabs.scrollLeft) tabs.scrollLeft = tab.offsetLeft;
+      else if (tab.offsetLeft + tab.offsetWidth > tabs.scrollLeft + tabs.clientWidth) {
+        tabs.scrollLeft = tab.offsetLeft + tab.offsetWidth - tabs.clientWidth;
+      }
       box.replaceChildren();
       box.style.minHeight = "";
       for (const button of side.querySelectorAll("button")) {
@@ -254,11 +299,14 @@
         b.dataset.sheet = key;
         picker.add(new Option(DATA.sheets[key].name, key));
         b.addEventListener("click", () => open(key));
+        b.addEventListener("dblclick", () => keepTab(key));
       }
     }
     side.append(el("div", "gap"));
     row("help", DATA.ui.help);
     row("trash", DATA.ui.trash);
+    addTab("hero", false);
+    addTab("basics", false);
     open("hero", !calm);
   }
 

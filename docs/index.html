@@ -63,7 +63,7 @@
       }
     </script>
     <link rel="stylesheet" href="assets/theme.css" />
-    <link rel="stylesheet" href="assets/site.css?v=10" />
+    <link rel="stylesheet" href="assets/site.css?v=11" />
   </head>
   <body>
     <header class="top">
@@ -106,7 +106,10 @@
               <div class="menubar"></div>
               <div class="window-body">
                 <aside class="side"></aside>
-                <div class="sheet"></div>
+                <div class="editor">
+                  <div class="tabs" role="group" aria-label="Open sheets"></div>
+                  <div class="sheet"></div>
+                </div>
               </div>
               <div class="statusbar"><span class="total"></span></div>
             </div>
@@ -117,18 +120,24 @@
 
       <section id="features">
         <div class="wrap">
-          <h2>How sheets work</h2>
+          <h2>Notes and sheets</h2>
           <div>
             <p>In "Moving budget", the deposit is twice the rent. When you change the rent
               in the app, Calculon recalculates the deposit and the total.</p>
-            <h3>Find a note</h3>
+            <h3>Start a note</h3>
+            <p>Choose New Note in the File menu and start typing. Calculon keeps your note
+              when you close the window. Choose Save to give it a name and save it as a sheet.</p>
+            <h3>Keep a sheet open</h3>
+            <p>Click a sheet in the sidebar to preview it. The next preview replaces it.
+              Double-click a sheet or edit it to keep it open in its own tab.</p>
+            <h3>Find a sheet</h3>
             <p>Calculon saves each sheet as a <code>.txt</code> file as you type. Search by name
               or text. You can pin sheets you use often and restore deleted sheets from Trash.</p>
             <h3>Write without calculating</h3>
             <p>Choose Plain Mode in the View menu to pause calculations.
               Turn it off to see the answers again.</p>
             <h3>Set up the editor</h3>
-            <p>Focus Mode hides the sidebar. In Settings, you can choose a light or dark version
+            <p>Focus Mode hides the sidebar and tabs. In Settings, you can choose a light or dark version
               of Glacier or Ember and turn on Vim mode.</p>
           </div>
         </div>
@@ -158,12 +167,17 @@
               </div>
             </details>
             <details>
-              <summary>Where are my sheets?</summary>
+              <summary>Where are my sheets and unsaved notes?</summary>
               <div>
                 <p>
                   Calculon suggests <code>~/Documents/Calculon</code> on first launch. You can change
-                  the directory in Settings or sync it with your usual tools. If a file changes on disk
-                  while you edit it, choose <b>Save a copy</b> to keep both versions.
+                  the sheets directory in Settings. Calculon keeps each unsaved note in a separate
+                  text file in <code>.notes/</code> inside that directory.
+                </p>
+                <p>
+                  Include hidden files and directories when you sync or back up your sheets.
+                  Each computer keeps its own tab layout. If a sheet changes on disk while you
+                  edit it, choose <b>Save a copy</b> to keep both versions.
                 </p>
               </div>
             </details>
@@ -231,6 +245,6 @@
     </footer>
 
     <script src="assets/sheets.js"></script>
-    <script src="assets/site.js?v=6"></script>
+    <script src="assets/site.js?v=7"></script>
   </body>
 </html>

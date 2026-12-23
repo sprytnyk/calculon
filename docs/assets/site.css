@@ -235,6 +235,57 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
 .side .gap {
   height: 8px;
 }
+.editor { min-width: 0; }
+.tabs {
+  position: relative;
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  background: var(--sidebar);
+}
+.tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: min(156px, 50%);
+  max-width: min(260px, 65%);
+  border-right: 1px solid var(--border);
+  border-top: 2px solid transparent;
+  color: var(--muted);
+}
+.tab:hover { background: var(--surface); }
+.tab:has([aria-current]) {
+  color: var(--text);
+  background: var(--bg);
+  border-top-color: var(--accent);
+}
+.tab button {
+  background: none;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  outline-offset: -3px;
+}
+.tab .tab-name {
+  flex: auto;
+  text-align: left;
+  padding: 7px 8px 9px 12px;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preview .tab-name { font-style: italic; }
+.tab .tab-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: 6px;
+  border-radius: 4px;
+  line-height: 1;
+}
+.tab-close:hover { background: var(--border); }
+.tab:only-child .tab-close { display: none; }
 /* as in the app: the total in the middle, in the answers' colour */
 .statusbar {
   display: flex;
