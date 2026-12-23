@@ -106,6 +106,22 @@ Run `calculon file.txt` to open a UTF-8 file in the same window.
 the sheets directory. You can view read-only files. If the file doesn't
 exist, Calculon starts a note and creates the file when you choose **Save**.
 
+## Syntax highlighting
+
+Run `calculon example.py` or `calculon data.json` to open a file. Calculon
+selects the language from the file extension. It supports Bash, C, C++, Go,
+JavaScript, JSON, Python, Rust, TOML, TypeScript and YAML.
+
+For pasted code, click the language in the bottom right corner and choose
+a language for the current tab. Choose **Automatic** to use the file extension
+again. Files without a known extension use the default Plain Mode setting.
+
+Code tabs skip calculations and spell check. Ctrl+/ toggles line comments
+when the language supports them. Ctrl+Shift+P switches a code tab to plain
+text and back. On ordinary sheets this shortcut still changes the default
+Plain Mode setting. Calculon saves your selection with the tab on this computer.
+The selection does not change the file name or contents.
+
 ## Sheets
 
 Calculon saves each sheet as a `.txt` file as you type. On first launch, it
@@ -181,6 +197,28 @@ make run
 `make check` runs Ruff and pytest. `make build` creates a test build in `dist/`.
 Run `make site` to refresh the website examples and colours, then `make docs` to
 preview the site. See the [Makefile](Makefile) for other targets.
+
+### Add a language
+
+For a Pygments lexer, add one entry to [the language list](calculon/code_languages.py).
+For example, use `language("lua", "Lua", ".lua", "--")`. The first argument is
+the lexer alias and the saved tab key. Keep it stable. Separate extensions
+with spaces and omit the last argument for languages without line comments.
+Exact case takes priority, so `.C` selects C++ and `.c` selects C.
+
+To use your own highlighter, create a [Syntax](calculon/syntax.py) with a
+`highlight` function. Pass `SyntaxRegistry([syntax])` to `MainWindow` as
+the `syntaxes` argument. The function runs on a worker thread and receives
+the whole document. Keep Qt objects out of it.
+
+Return one list per line, including empty lines. Each item is
+`(start, end, style)`. Use Python character positions from the start of
+the line, as in `line[start:end]`. For example, `(0, 3, "keyword")` colors
+`def` in `def price():`. The [editor](calculon/ui/editor.py) converts positions
+to Qt offsets and applies the theme.
+
+Add a sample to [the syntax tests](tests/test_syntax.py). The packaged app's
+`--self-test` also loads every registered language.
 
 ## Release
 

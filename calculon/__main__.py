@@ -24,6 +24,7 @@ def self_test() -> int:
     from PySide6.QtCore import QByteArray, QLibraryInfo, QTranslator
     from PySide6.QtSvg import QSvgRenderer
 
+    from calculon.code_languages import default_registry
     from calculon.engine import Config, FormatOptions, RateTable, evaluate_sheet
     from calculon.engine.numbers import NUMBER_STYLES
     from calculon.help_sheet import read_help
@@ -33,6 +34,11 @@ def self_test() -> int:
 
     rates = RateTable.parse(FALLBACK_RATES.read_bytes())
     failed = []
+    for syntax in default_registry().languages:
+        try:
+            syntax.highlight("1")
+        except Exception as exc:
+            failed.append(f"{syntax.name} syntax highlighting: {exc}")
     now = datetime.now().astimezone()
     config = Config(now=lambda: now)
     for lang in ("en", "uk"):

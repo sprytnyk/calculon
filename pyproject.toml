@@ -9,6 +9,7 @@ version = "0"  # real version comes from the git tag, see scripts/write_version.
 dependencies = [
     "PySide6-Essentials>=6.12.1",
     "pint>=0.26",
+    "pygments>=2.21",
     "python-dateutil>=4.0",
     "side-vim>=0.3.0",
     "tzdata>=2026.6",

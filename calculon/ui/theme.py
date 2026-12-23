@@ -343,9 +343,12 @@ def apply(app: QApplication, theme: Theme) -> None:
                             border-radius: 8px; padding: 4px 8px; }}
         QLineEdit#search:focus {{ border-color: {theme.accent}; }}
         QPlainTextEdit {{ border: none; selection-background-color: {theme.selection}; }}
-        QToolButton#sidebarButton {{ border: none; padding: 4px 6px; border-radius: 6px;
+        QToolButton#sidebarButton, QToolButton#syntaxButton {{
+                                     border: none; padding: 4px 6px; border-radius: 6px;
                                      color: {theme.muted}; }}
-        QToolButton#sidebarButton:hover {{ background: {theme.surface}; color: {theme.text}; }}
+        QToolButton#sidebarButton:hover, QToolButton#syntaxButton:hover {{
+                                     background: {theme.surface}; color: {theme.text}; }}
+        QToolButton#syntaxButton::menu-indicator {{ image: none; }}
         QWidget#conflictNotice {{ background: {theme.surface}; }}
         QLabel#banner {{ background: {theme.surface}; color: {theme.muted}; padding: 6px 12px;
                          border-bottom: 1px solid {theme.border}; }}

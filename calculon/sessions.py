@@ -12,6 +12,7 @@ from .storage import (
     create_file,
     read_file,
 )
+from .syntax import SyntaxChoice
 from .workspace import NOTE, SHEET, Document, Workspace
 
 
@@ -110,6 +111,8 @@ class Session:
         doc = Document(kind, key, id=uid)
         doc.position = _position(item.get("position"))
         doc.scroll = _position(item.get("scroll"))
+        if isinstance(syntax := item.get("syntax", ""), str):
+            doc.syntax = SyntaxChoice(syntax, item.get("syntax_paused") is True)
         doc.preview = kind == SHEET and item.get("preview") is True
         if kind != NOTE:
             return doc
@@ -175,6 +178,8 @@ class Session:
                     directory=doc.directory,
                     position=doc.position,
                     scroll=doc.scroll,
+                    syntax=doc.syntax.key,
+                    syntax_paused=doc.syntax.paused,
                     preview=doc.preview,
                 )
             )

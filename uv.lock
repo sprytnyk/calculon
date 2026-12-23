@@ -44,6 +44,7 @@ version = "0"
 source = { virtual = "." }
 dependencies = [
     { name = "pint" },
+    { name = "pygments" },
     { name = "pyside6-essentials" },
     { name = "python-dateutil" },
     { name = "side-vim" },
@@ -62,6 +63,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "pint", specifier = ">=0.26" },
+    { name = "pygments", specifier = ">=2.21" },
     { name = "pyside6-essentials", specifier = ">=6.12.1" },
     { name = "python-dateutil", specifier = ">=4.0" },
     { name = "side-vim", specifier = ">=0.3.0" },

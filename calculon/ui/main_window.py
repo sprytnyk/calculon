@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..code_languages import default_registry
 from ..engine import SheetResult, format_value
 from ..engine.format import MONTHS_EN, MONTHS_UK, format_time
 from ..file_sync import Action, Conflict, Decision, decide
@@ -62,6 +63,7 @@ from ..sessions import Session
 from ..settings import Settings, open_settings, own_words_file, read_bool
 from ..spelling import AUTOMATIC_SPELLING, SpellChecker, Status, probe
 from ..storage import NotRegularFile, SheetChangedError, SheetStore, writable
+from ..syntax import PLAIN, SyntaxRegistry
 from ..translations import LANGUAGES, tr
 from ..workspace import EXTERNAL, FILES, HELP, NOTE, SHEET, TRASHED, Document, Workspace, inside
 from . import icons
@@ -72,6 +74,7 @@ from .find_bar import FindBar
 from .panes import PaneKeys
 from .shortcuts_dialog import ShortcutsDialog, key_text
 from .sidebar import DIRECTORY, Sidebar
+from .syntax_button import SyntaxButton
 from .tabs import Tabs, title
 
 log = logging.getLogger(__name__)
@@ -101,7 +104,9 @@ class MainWindow(QMainWindow):
     spelling_probed = Signal(object)
     spelling_loaded = Signal(object)  # a SpellChecker, from the thread that loads it
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(
+        self, settings: Settings | None = None, *, syntaxes: SyntaxRegistry | None = None
+    ) -> None:
         super().__init__()
         # main() passes what choose_sheets_directory() returned: the settings file may not
         # hold the chosen directory if Calculon can't write to it
@@ -126,6 +131,10 @@ class MainWindow(QMainWindow):
 
         self.sidebar = Sidebar(self.store, self.t, populate=False)
         self.editor = SheetEdit(self.theme, plain_mode=self.settings.plain_mode)
+        self.syntaxes = syntaxes if syntaxes is not None else default_registry()
+        self.syntax_button = SyntaxButton(self.syntaxes, self.t)
+        self.syntax_button.selected.connect(self.select_syntax)
+        self.editor.syntax_failed.connect(lambda: self.show_message(self.t("syntax_failed"), 4000))
         self._actions: dict[str, QAction] = {}
         self._editor_focused = False
         self.editor.results_width = self.settings.results_width
@@ -223,6 +232,7 @@ class MainWindow(QMainWindow):
         right.addStretch()
         right.addWidget(self.vim_pending_label)
         right.addWidget(self.rates_label)
+        right.addWidget(self.syntax_button)
         for column, layout in ((0, left), (2, right)):
             side = QWidget()
             layout.setContentsMargins(0, 0, 0, 0)
@@ -244,7 +254,7 @@ class MainWindow(QMainWindow):
         self.editor.vim_command.connect(lambda: self._open_vim_command(self.editor))
         self.editor.vim_sheet_history.connect(self._jump_sheet_history)
         self.editor.vim_tab.connect(self._vim_tab)
-        self.editor.vim_indent.connect(self._indent_selection)
+        self.editor.vim_indent.connect(self.editor.indent_selection)
         # vim mode's Ctrl+W h/l between the sheet list, the sheet and its answers
         self.pane_keys = PaneKeys(self.sidebar, self.editor, self)
         self.pane_keys.command_requested.connect(self._open_vim_command)
@@ -381,7 +391,6 @@ class MainWindow(QMainWindow):
         "refresh_rates": "refresh",
     }
     CALCULATOR_ACTIONS = (
-        "toggle_comment",
         "copy_result",
         "copy_with_results",
         "insert_total",
@@ -468,7 +477,7 @@ class MainWindow(QMainWindow):
         self._action(m, "paste", ed.paste, standard_key.Paste, editor_only=True)
         self._action(m, "select_all", ed.selectAll, standard_key.SelectAll, editor_only=True)
         m.addSeparator()
-        self._action(m, "toggle_comment", self._toggle_comment, "Ctrl+/", editor_only=True)
+        self._action(m, "toggle_comment", ed.toggle_comment, "Ctrl+/", editor_only=True)
         self._action(m, "copy_result", self._copy_current_result, "Ctrl+Shift+C")
         self._action(m, "copy_with_results", self._copy_with_results, "Ctrl+Alt+C")
         m.addSeparator()
@@ -534,7 +543,7 @@ class MainWindow(QMainWindow):
         act = self._action(m, "focus_mode", self.set_focus_mode, "Ctrl+Shift+F", checkable=True)
         act.setChecked(self._focus)
         act = self._action(m, "plain_mode", self.set_plain_mode, "Ctrl+Shift+P", checkable=True)
-        act.setChecked(self.settings.plain_mode)
+        act.setChecked(self.editor.syntax == PLAIN)
         act = self._action(
             m, "toggle_line_numbers", self._toggle_line_numbers, "Ctrl+Shift+L", checkable=True
         )
@@ -567,7 +576,8 @@ class MainWindow(QMainWindow):
         self._update_calculator_actions()
 
     def _update_calculator_actions(self) -> None:
-        visible = not self.settings.plain_mode
+        visible = self.editor.calculating
+        self._actions["toggle_comment"].setVisible(bool(self.editor.syntax.comment))
         for key in self.CALCULATOR_ACTIONS:
             action = self._actions[key]
             action.setVisible(visible)
@@ -686,6 +696,7 @@ class MainWindow(QMainWindow):
         self._update_rates_label()
         self.setWindowTitle(self._title())
         self.build_menus()
+        self._update_syntax_button()
 
     @staticmethod
     def _show_vim(label: QLabel, text: str) -> None:
@@ -845,17 +856,49 @@ class MainWindow(QMainWindow):
         self._actions["focus_mode"].setChecked(on)
 
     def set_plain_mode(self, on: bool) -> None:
-        self.settings.plain_mode = on
-        self.settings.save()
-        self.editor.set_plain_mode(on)
-        self._actions["plain_mode"].setChecked(on)
+        tab = self._active
+        if not tab:
+            return
+        choice = self.syntaxes.toggle_plain(
+            tab.syntax, tab.target, on=on, plain_default=self.settings.plain_mode
+        )
+        if choice is not None:
+            tab.syntax = choice
+            self._session_timer.start()
+        else:
+            self.settings.plain_mode = on
+            self.settings.save()
+        self._apply_syntax()
+
+    def select_syntax(self, key: str) -> None:
+        if tab := self._active:
+            tab.syntax = tab.syntax.select(key)
+            self._apply_syntax()
+            self._session_timer.start()
+            self.editor.setFocus()
+
+    def _update_syntax_button(self) -> None:
+        tab = self._active
+        choice = tab.syntax.selected if tab else ""
+        self.syntax_button.update_selection(self.editor.syntax, choice)
+
+    def _apply_syntax(self) -> None:
+        tab = self._active
+        if not tab:
+            return
+        syntax = self.syntaxes.resolve(
+            tab.syntax, tab.target, plain_default=self.settings.plain_mode
+        )
+        self.editor.set_syntax(syntax)
+        self._actions["plain_mode"].setChecked(syntax == PLAIN)
+        self._update_syntax_button()
         self._update_calculator_actions()
         self._update_calculator_status()
+        self._update_spelling_action()
 
     def _update_calculator_status(self) -> None:
-        plain = self.settings.plain_mode
-        self.total_label.setVisible(not plain and self.message_label.isHidden())
-        self.rates_label.setVisible(not plain and not self._focus)
+        self.total_label.setVisible(self.editor.calculating and self.message_label.isHidden())
+        self.rates_label.setVisible(self.editor.calculating and not self._focus)
 
     def _toggle_always_on_top(self) -> None:
         self.settings.always_on_top = not self.settings.always_on_top
@@ -902,7 +945,9 @@ class MainWindow(QMainWindow):
 
     def _update_spelling_action(self) -> None:
         action = self._actions["toggle_spelling"]
-        enabled = self.spell_status is None or self.spell_status.available
+        enabled = self.editor.syntax.highlight is None and (
+            self.spell_status is None or self.spell_status.available
+        )
         action.setEnabled(enabled)
         action.setChecked(enabled and self.settings.spell_check)
 
@@ -1171,6 +1216,7 @@ class MainWindow(QMainWindow):
             cursor.setPosition(min(tab.position, doc.characterCount() - 1))
             self.editor.setTextCursor(cursor)
         self.editor.verticalScrollBar().setValue(tab.scroll)
+        self._apply_syntax()
         self.editor.recalculate()
         self.find_bar.sheet_changed()
         if self.vim_command_bar:
@@ -1778,15 +1824,6 @@ class MainWindow(QMainWindow):
             return f"{dt.day} {MONTHS_UK[dt.month - 1]} {dt.year}, {time}"
         return f"{dt.day} {MONTHS_EN[dt.month - 1][:3]} {dt.year}, {time}"
 
-    def _indent_selection(self, right: bool) -> None:
-        if self.current[0] in (*FILES, NOTE):
-            self.editor.indent_selection(right)
-
-    def _toggle_comment(self) -> None:
-        # Vim's Visual mode makes the editor read-only while showing its selection.
-        if self.current[0] in (*FILES, NOTE):
-            self.editor.toggle_comment()
-
     def _focus_search(self) -> None:
         self.set_sidebar_visible(True)
         self.sidebar.search.setFocus()
@@ -1798,7 +1835,7 @@ class MainWindow(QMainWindow):
             self.t,
             self,
             vim=self.editor.vim_on(),
-            plain_mode=self.settings.plain_mode,
+            plain_mode=not self.editor.calculating,
         ).exec()
 
     def about(self) -> None:

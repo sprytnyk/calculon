@@ -11,6 +11,7 @@ from .storage import (
     read_file,
     sheet_file_text,
 )
+from .syntax import SyntaxChoice
 
 NOTE = "note"
 EXTERNAL = "external"
@@ -46,6 +47,7 @@ class Document:
     preview: bool = False
     disk_text: str | None = None
     editor_text: str = ""
+    syntax: SyntaxChoice = SyntaxChoice()
 
     def __post_init__(self):
         if self.kind == NOTE and not self.key:

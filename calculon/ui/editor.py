@@ -69,8 +69,10 @@ from ..engine.months import MONTHS
 from ..engine.numbers import number_sample
 from ..engine.sheet import INPUT_WARNINGS
 from ..spelling import SpellChecker, misspelled, words
+from ..syntax import CALCULON, PLAIN, Highlights, Syntax
 from ..translations import tr
 from . import icons, vim
+from .code_highlighting import HighlightQueue
 from .theme import Theme
 
 if TYPE_CHECKING:
@@ -80,7 +82,6 @@ WORD_RE = re.compile(r"[^\W\d_][\w]*$")
 LINE_NUMBER_RE = re.compile(r"(?<![\w.,])\d+$")  # "12" just before the cursor, on its own
 SYMBOL_RUN = re.compile(r"[-=<>!+*/|&:~.^%]{2,}")
 MIN_RESULTS_WIDTH = 120
-COMMENT_PREFIX = "// "
 DOCUMENT_MARGIN = 14
 MAX_MATCHES = 2000  # find highlights at most this many
 KIND_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -161,7 +162,7 @@ class Highlighter(QSyntaxHighlighter):
         # parented to the editor, not a document: documents come and go with sheets
         super().__init__(editor)
         self.editor = editor
-        self.spans: list[list[tuple[int, int, str]]] = []
+        self.spans: Highlights = []
         self.check: Callable[[str], bool] | None = None  # set while spell check is on
         self.typing: tuple[int, int] = NO_WORD  # (block, start) of the word being typed
         self.set_theme(theme)
@@ -186,6 +187,9 @@ class Highlighter(QSyntaxHighlighter):
             "heading": fmt(theme.heading, bold=True),
             "label": fmt(theme.label, bold=True),
             "tag": fmt(theme.tag),
+            "string": fmt(theme.unit),
+            "function": fmt(theme.label),
+            "type": fmt(theme.heading),
         }
         self.misspelled_color = QColor(theme.misspelled)
         self._warning_format = fmt(theme.number)
@@ -203,7 +207,11 @@ class Highlighter(QSyntaxHighlighter):
     def highlightBlock(self, text: str) -> None:  # noqa: N802 - Qt name
         block_number = self.currentBlock().blockNumber()
         spans = self.spans[block_number] if block_number < len(self.spans) else None
-        if spans is None and (self.check is None or not self.editor.plain_mode):
+        if self.editor.syntax.highlight:
+            if spans:
+                self._apply_spans(text, spans, text_offsets(text))
+            return
+        if spans is None and (self.check is None or self.editor.calculating):
             return
         offsets = text_offsets(text)
         if spans is not None:
@@ -219,7 +227,7 @@ class Highlighter(QSyntaxHighlighter):
             char_format.setUnderlineColor(self.misspelled_color)
             self.setFormat(start, end - start, char_format)
 
-    def _highlight_calculation(
+    def _apply_spans(
         self, text: str, spans: list[tuple[int, int, str]], offsets: range | list[int]
     ) -> None:
         for start, end, kind in spans:
@@ -227,6 +235,11 @@ class Highlighter(QSyntaxHighlighter):
             if char_format is not None and start < len(text):
                 left, right = offsets[start], offsets[min(end, len(text))]
                 self.setFormat(left, right - left, char_format)
+
+    def _highlight_calculation(
+        self, text: str, spans: list[tuple[int, int, str]], offsets: range | list[int]
+    ) -> None:
+        self._apply_spans(text, spans, offsets)
         # Use one format for each run of operators outside comments so ligatures
         # like <= and -> work.
         comments = [(start, end) for start, end, kind in spans if kind == "comment"]
@@ -718,6 +731,7 @@ class CompletionDelegate(QStyledItemDelegate):
 
 
 class SheetEdit(QPlainTextEdit):
+    syntax_failed = Signal()
     evaluated = Signal(object)  # SheetResult
     copied = Signal(str)
     results_resized = Signal(int)
@@ -733,7 +747,11 @@ class SheetEdit(QPlainTextEdit):
     def __init__(self, theme: Theme, parent: QWidget | None = None, *, plain_mode: bool = False):
         super().__init__(parent)
         self.theme = theme
-        self.plain_mode = plain_mode
+        self.syntax = PLAIN if plain_mode else CALCULON
+        self._document_read_only = False
+        self._highlight_queue = HighlightQueue(self)
+        self._highlight_queue.ready.connect(self._set_spans)
+        self._highlight_queue.failed.connect(self._highlight_failed)
         self.rates = RateTable()
         self.config = Config()
         self.opts = FormatOptions()
@@ -832,18 +850,22 @@ class SheetEdit(QPlainTextEdit):
         doc.setDefaultFont(self.font())  # the zoom may have changed while it was away
         self.highlighter.spans = []
         self.highlighter.typing = NO_WORD
+        self._highlight_queue.invalidate()
         self._last_text = None
         self.results.clear_selection()
         self.setDocument(doc)
         self._set_tab_width()  # a new document starts with Qt's 80px tabs
         self.highlighter.setDocument(doc)
+        if self.syntax.highlight:
+            self.highlighter.rehighlight()
         self._update_margins()
         self._refresh_matches()
 
     def apply_theme(self, theme: Theme) -> None:
         self.theme = theme
         self.highlighter.set_theme(theme)
-        self.highlighter.rehighlight()
+        with QSignalBlocker(self):
+            self.highlighter.rehighlight()
         self.setStyleSheet(f"QPlainTextEdit {{ background: {theme.bg}; color: {theme.text}; }}")
         self._cursor_moved()
         self.results.update()
@@ -859,18 +881,15 @@ class SheetEdit(QPlainTextEdit):
         self.spell = checker
         self._refresh_spelling()
 
-    def _refresh_spelling(self) -> None:
-        on = self.spell is not None and not self.isReadOnly()
-        check = self.spell.check if on and self.spell is not None else None
-        if check is None and self.highlighter.check is None:
+    def _refresh_spelling(self, *, force: bool = False) -> None:
+        enabled = not self._document_read_only and self.syntax.highlight is None
+        check = self.spell.check if enabled and self.spell is not None else None
+        if not force and check is None and self.highlighter.check is None:
             return
         self.highlighter.check = check
-        self.highlighter.typing = self._typing_word() if on else NO_WORD
-        self.blockSignals(True)
-        try:
+        self.highlighter.typing = self._typing_word() if check is not None else NO_WORD
+        with QSignalBlocker(self):
             self.highlighter.rehighlight()
-        finally:
-            self.blockSignals(False)
 
     def set_vim(self, on: bool) -> None:
         """Turn vim mode on or off."""
@@ -1082,7 +1101,8 @@ class SheetEdit(QPlainTextEdit):
 
     def setReadOnly(self, read_only: bool) -> None:  # noqa: N802
         # the help sheet and the trash are read-only: nothing there to fix
-        changed = read_only != self.isReadOnly()
+        changed = read_only != self._document_read_only
+        self._document_read_only = read_only
         super().setReadOnly(read_only)
         if changed:
             self._refresh_spelling()
@@ -1112,32 +1132,36 @@ class SheetEdit(QPlainTextEdit):
 
     def set_engine(self, rates: RateTable, config: Config, opts: FormatOptions) -> None:
         self.rates, self.config, self.opts = rates, config, opts
-        self._last_text = None
-        self.recalculate()
+        if self.syntax == CALCULON:
+            self._last_text = None
+            self.recalculate()
 
-    def set_plain_mode(self, on: bool) -> None:
-        if on == self.plain_mode:
+    @property
+    def calculating(self) -> bool:
+        return self.syntax == CALCULON
+
+    def set_syntax(self, syntax: Syntax) -> None:
+        if syntax == self.syntax:
             return
-        self.plain_mode = on
-        if on:
+        self.syntax = syntax
+        self._timer.stop()
+        self._highlight_queue.invalidate()
+        self._last_text = None
+        self.highlighter.spans = []
+        if not self.calculating:
             if self.results.hasFocus():
                 self.setFocus()
-            self._timer.stop()
             self._completer.popup().hide()
             QToolTip.hideText()
             self.dismiss_cursor_hint()
             self.results.clear_selection()
             self.result = None
             self.results.refresh_tooltip()
-            self._last_text = None
             self._variables = []
-            self.highlighter.spans.clear()
-            with QSignalBlocker(self):
-                self.highlighter.rehighlight()
-        self.results.setHidden(on)
+        self._refresh_spelling(force=True)
+        self.results.setHidden(not self.calculating)
         self._update_margins()
-        if not on:
-            self.recalculate()
+        self.recalculate()
 
     def set_results_width(self, width: int) -> None:
         width = max(MIN_RESULTS_WIDTH, min(width, max(MIN_RESULTS_WIDTH, self.width() // 2 or 600)))
@@ -1151,7 +1175,7 @@ class SheetEdit(QPlainTextEdit):
 
     def _update_margins(self) -> None:
         left = self.gutter.width_needed() if self.show_line_numbers else 0
-        right = 0 if self.plain_mode else self.results_width
+        right = self.results_width if self.calculating else 0
         self.setViewportMargins(left, 0, right, 0)
         self._place_results()
 
@@ -1167,7 +1191,14 @@ class SheetEdit(QPlainTextEdit):
         self.setTabStopDistance(QFontMetrics(self.font()).horizontalAdvance(" ") * 4)
 
     def _schedule(self) -> None:
-        if self.plain_mode:
+        if self.syntax.highlight:
+            self._highlight_queue.invalidate()
+            if self.document().blockCount() != len(self.highlighter.spans):
+                self.highlighter.spans = []
+            self._last_text = None
+            self._timer.start(100)
+            return
+        if self.syntax == PLAIN:
             return
         # long sheets: wait for a pause in typing so keystrokes never lag
         blocks = self.document().blockCount()
@@ -1175,30 +1206,39 @@ class SheetEdit(QPlainTextEdit):
         self._timer.start()
 
     def recalculate(self) -> None:
-        if self.plain_mode:
+        if self.syntax == PLAIN:
             return
         text = sheet_text(self.document())
         if text == self._last_text:
             return
         self._last_text = text
+        if self.syntax.highlight:
+            self._highlight_queue.submit(self.syntax.highlight, text)
+            return
         self.result = evaluate_sheet(text, self.rates, self.config, self.opts)
+        self._set_spans([line.spans for line in self.result.lines])
+        self._variables = self.result.variables
+        self.results.refresh_tooltip()
+        self.results.update()
+        self.evaluated.emit(self.result)
+
+    def _highlight_failed(self) -> None:
+        self._set_spans([])
+        self.syntax_failed.emit()
+
+    def _set_spans(self, new: Highlights) -> None:
         old = self.highlighter.spans
-        new = [line.spans for line in self.result.lines]
         self.highlighter.spans = new
         doc = self.document()
-        self.blockSignals(True)
-        try:
+        with QSignalBlocker(self):
+            if self.syntax.highlight and (not old or len(old) != len(new)):
+                self.highlighter.rehighlight()
+                return
             for n, spans in enumerate(new):
                 if n >= len(old) or old[n] != spans:
                     block = doc.findBlockByNumber(n)
                     if block.isValid():
                         self.highlighter.rehighlightBlock(block)
-        finally:
-            self.blockSignals(False)
-        self._variables = self.result.variables
-        self.results.refresh_tooltip()
-        self.results.update()
-        self.evaluated.emit(self.result)
 
     def result_text(self, block_number: int) -> str:
         if self.result is None or not 0 <= block_number < len(self.result.lines):
@@ -1239,7 +1279,7 @@ class SheetEdit(QPlainTextEdit):
 
     def _place_results(self) -> None:
         vr = self.viewport().geometry()
-        if not self.plain_mode:
+        if self.calculating:
             self.results.setGeometry(
                 QRect(vr.right() + 1, vr.top(), self.results_width, vr.height())
             )
@@ -1289,6 +1329,8 @@ class SheetEdit(QPlainTextEdit):
             self.gutter.update()
 
     def indent_selection(self, right: bool) -> None:
+        if self._document_read_only:
+            return
         from side_vim import Mode
 
         selection = self.textCursor()
@@ -1318,6 +1360,10 @@ class SheetEdit(QPlainTextEdit):
         edit.endEditBlock()
 
     def toggle_comment(self) -> None:
+        marker = self.syntax.comment
+        if self._document_read_only or not marker:
+            return
+        prefix = marker + " "
         cur = self.textCursor()
         doc = self.document()
         start = doc.findBlock(cur.selectionStart()).blockNumber()
@@ -1333,7 +1379,7 @@ class SheetEdit(QPlainTextEdit):
             end = end_block.blockNumber()
         blocks = [doc.findBlockByNumber(n) for n in range(start, end + 1)]
         texts = [b.text() for b in blocks]
-        uncomment = all(t.lstrip().startswith("//") for t in texts if t.strip())
+        uncomment = all(t.lstrip().startswith(marker) for t in texts if t.strip())
         edit = QTextCursor(doc)
         edit.beginEditBlock()
         for b, t in zip(blocks, texts, strict=True):
@@ -1344,11 +1390,11 @@ class SheetEdit(QPlainTextEdit):
             c.setPosition(b.position() + indent)
             if uncomment:
                 rest = t[indent:]
-                n = 3 if rest.startswith(COMMENT_PREFIX) else 2
+                n = len(prefix) if rest.startswith(prefix) else len(marker)
                 c.setPosition(b.position() + indent + n, QTextCursor.MoveMode.KeepAnchor)
                 c.removeSelectedText()
             else:
-                c.insertText(COMMENT_PREFIX)
+                c.insertText(prefix)
         edit.endEditBlock()
 
     def set_find(self, needle: str) -> None:
@@ -1768,7 +1814,7 @@ class SheetEdit(QPlainTextEdit):
             self._complete_after_input(text)
 
     def _complete_after_input(self, text: str) -> None:
-        if self.plain_mode or self.isReadOnly():
+        if not self.calculating or self.isReadOnly():
             return
         popup = self._completer.popup()
         if not (text.isalnum() or text == "_"):

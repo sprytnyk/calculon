@@ -51,8 +51,8 @@ def open_window(window_settings):
     after the test."""
     opened: list[MainWindow] = []
 
-    def start(settings: Settings | None = None, *, show: bool = True) -> MainWindow:
-        w = MainWindow(settings)
+    def start(settings: Settings | None = None, *, show: bool = True, syntaxes=None) -> MainWindow:
+        w = MainWindow(settings, syntaxes=syntaxes)
         opened.append(w)
         if show:
             w.show()
