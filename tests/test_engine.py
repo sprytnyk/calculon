@@ -32,14 +32,29 @@ def test_linear_unit_calculations_do_not_load_pint(monkeypatch) -> None:
         pytest.fail("A linear unit calculation loaded Pint")
 
     monkeypatch.setattr(units, "_registry", unexpected_registry)
-    result = evaluate_sheet("10 km in miles\n2 hours in minutes\n8 feet + 6 inches", RATES, CONFIG)
-    assert [line.text for line in result.lines] == ["6.214 mi", "120 min", "8.5 ft"]
+    result = evaluate_sheet(
+        "10 km in miles\n2 hours in minutes\n8 feet + 6 inches\n"
+        "2000 ft/sec to m/sec\n600 mph to kmh\n100 Mbps in MB/s",
+        RATES,
+        CONFIG,
+    )
+    assert [line.text for line in result.lines] == [
+        "6.214 mi",
+        "120 min",
+        "8.5 ft",
+        "609.6 m/s",
+        "965.606 km/h",
+        "12.5 MB/s",
+    ]
+    assert result.total.mag == Decimal("3160.1664")
 
 
 def test_unit_table_matches_pint() -> None:
     """Fails when Pint or the units change without python -m scripts.make_unit_data."""
+    from scripts.make_unit_data import unit_expressions
+
     registry = units._registry()
-    assert set(UNIT_DATA) == set(units.NAMES.values()) | set(units.SYMBOLS.values())
+    assert set(UNIT_DATA) == set(unit_expressions())
     for atom, (dims, scale) in UNIT_DATA.items():
         name = units._pint(atom)
         assert dims == tuple(sorted(registry.Unit(name).dimensionality.items())), atom

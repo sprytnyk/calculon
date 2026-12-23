@@ -1,7 +1,7 @@
 """Unit table and unit math.
 
-Only words from the table below are recognised. Simple conversions use data
-generated from Pint. Compound and temperature conversions use Pint directly.
+Calculon recognises only the words listed below. It looks up simple conversions,
+speeds and data rates in a table generated from Pint. Other conversions call Pint.
 """
 
 from decimal import Decimal
@@ -472,24 +472,25 @@ def factor(src: str, dst: str) -> Decimal:
     return round_factor(_registry().Quantity(1, _pint(src)).to(_pint(dst)).magnitude)
 
 
-def _single_physical_unit(units: Units) -> str | None:
+def _linear_unit(units: Units) -> str | None:
     physical = [
         (atom, power) for atom, power in units if not (is_currency(atom) or is_custom(atom))
     ]
-    if len(physical) == 1 and physical[0][1] == 1:
-        return physical[0][0]
+    match physical:
+        case [(atom, 1)]:
+            return atom
+        case [(numerator, 1), (denominator, -1)]:
+            return f"{numerator} / {denominator}"
     return None
 
 
 def physical_factor(src: Units, dst: Units) -> Decimal:
     """Factor converting the physical part of src into the physical part of dst."""
-    src_atom, dst_atom = _single_physical_unit(src), _single_physical_unit(dst)
-    if (
-        src_atom is not None
-        and dst_atom is not None
-        and (fast := _linear_factor(src_atom, dst_atom)) is not None
-    ):
-        return fast
+    source, target = _linear_unit(src), _linear_unit(dst)
+    if source is not None and target is not None:
+        fast = _linear_factor(source, target)
+        if fast is not None:
+            return fast
     a = _pint_expr(src)
     b = _pint_expr(dst)
     if a == b:

@@ -13,10 +13,27 @@ def mapping_code(mapping: dict) -> str:
     return "{\n" + "".join(rows).replace("'", '"') + "}"
 
 
-def main() -> None:
-    atoms = sorted(set(units.NAMES.values()) | set(units.SYMBOLS.values()))
-    data = {}
+def unit_expressions() -> dict[str, str]:
+    atoms = set(units.NAMES.values()) | set(units.SYMBOLS.values())
+    rates = set(units.COMPOUND_NAMES)
+    expressions = {}
     for atom in atoms:
+        expressions[atom] = units._pint_expr(((atom, 1),))
+        if registry.Unit(units._pint(atom)).dimensionality == registry.meter.dimensionality:
+            for period in ("second", "minute", "hour"):
+                rates.add(((atom, 1), (period, -1)))
+    for rate in rates:
+        name = units._linear_unit(rate)
+        if name is None:
+            raise ValueError(f"No linear unit name for {rate}")
+        expressions[name] = units._pint_expr(rate)
+    return expressions
+
+
+def main() -> None:
+    expressions = unit_expressions()
+    data = {}
+    for atom in sorted(expressions):
         name = units._pint(atom)
         dimensions = tuple(sorted(registry.Unit(name).dimensionality.items()))
         scale = None if atom in units.TEMPERATURES else registry.get_root_units(name)[0]
@@ -30,7 +47,7 @@ def main() -> None:
                 continue
             src_name, dst_name = units._pint(src), units._pint(dst)
             direct = registry.Quantity(1, src_name).to(dst_name).magnitude
-            expression = registry.Quantity(1, f"{src_name}**1").to(f"{dst_name}**1").magnitude
+            expression = registry.Quantity(1, expressions[src]).to(expressions[dst]).magnitude
             expected = f"{direct:.12g}"
             if f"{expression:.12g}" != expected:
                 raise ValueError(f"Pint converts {src} to {dst} differently inside expressions")
