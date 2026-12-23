@@ -1,10 +1,10 @@
-"""Sidebar tests on a sidebar of its own, without a main window around it."""
+"""Sidebar tests."""
 
 from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QMenu
+from PySide6.QtWidgets import QMenu, QMessageBox
 
 from calculon.storage import SheetStore
 from calculon.ui import sidebar as sidebar_module
@@ -65,7 +65,14 @@ def test_drop_on_pinned_section_pins_sheet(sidebar: Sidebar, store: SheetStore) 
     assert rows(sidebar, SECTION, PINNED) == ["Rent", "Trip", "Food"]
 
 
-def test_drop_pin_on_directory_unpins_and_moves_it(sidebar: Sidebar, store: SheetStore) -> None:
+@pytest.fixture
+def move_sidebar(store, open_window):
+    return open_window(show=False).sidebar
+
+
+def test_drop_pin_on_directory_unpins_and_moves_it(move_sidebar: Sidebar) -> None:
+    sidebar = move_sidebar
+    store = sidebar.store
     store.pin("Rent.txt")
     sidebar._dropped((PINNED, "Rent.txt"), (DIRECTORY, "Work"), ON)
     assert store.meta["pinned"] == []
@@ -74,7 +81,9 @@ def test_drop_pin_on_directory_unpins_and_moves_it(sidebar: Sidebar, store: Shee
     assert store.path("Rent.txt").is_file()
 
 
-def test_drop_between_sheets_reorders_them(sidebar: Sidebar, store: SheetStore) -> None:
+def test_drop_between_sheets_reorders_them(move_sidebar: Sidebar) -> None:
+    sidebar = move_sidebar
+    store = sidebar.store
     store.pin("Trip.txt")
     sidebar._dropped((SHEET, "Rent.txt"), (SHEET, "Food.txt"), ABOVE)
     sidebar._dropped((PINNED, "Trip.txt"), (SHEET, "Food.txt"), BELOW)
@@ -92,9 +101,15 @@ def test_drop_on_trash_asks_to_trash(sidebar: Sidebar) -> None:
     assert trashed == ["Rent.txt"]
 
 
-def test_drop_directory_into_itself_changes_nothing(sidebar: Sidebar, store: SheetStore) -> None:
+def test_drop_directory_into_itself_changes_nothing(move_sidebar: Sidebar, monkeypatch) -> None:
+    sidebar = move_sidebar
+    store = sidebar.store
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[-1]))
     store.create_directory("Work", "Old")
+    sidebar.rebuild()
     sidebar._dropped((DIRECTORY, "Work"), (DIRECTORY, "Work/Old"), ON)
+    assert warnings
     assert store.path("Work/Old").is_dir()
     assert rows(sidebar, DIRECTORY, "Work") == ["Old", "Plans"]
 
@@ -199,7 +214,15 @@ def test_context_menus_offer_actions_for_each_row(
     open_menu(sidebar, TRASHED_DIR, "Work")
     open_menu(sidebar, TRASH, "")
     assert menu_texts == [
-        ["new_sheet", "new_directory", "rename", "unpin", "show_in_directory", "move_to_trash"],
+        [
+            "new_note",
+            "new_sheet",
+            "new_directory",
+            "rename",
+            "unpin",
+            "show_in_directory",
+            "move_to_trash",
+        ],
         ["restore", "delete_forever"],
         ["restore", "delete_forever"],
         ["empty_trash"],

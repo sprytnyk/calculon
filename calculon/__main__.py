@@ -1,10 +1,9 @@
 """Start Calculon."""
 
 import sys
+from pathlib import Path
 
 if __package__ in (None, ""):
-    from pathlib import Path
-
     # run as a plain script (PyInstaller does this): make the package importable
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -21,7 +20,6 @@ def self_test() -> int:
     """Check a build has everything it needs: unit data, time zones, help, rates."""
     from contextlib import closing
     from datetime import datetime
-    from pathlib import Path
 
     from PySide6.QtCore import QByteArray, QLibraryInfo, QTranslator
     from PySide6.QtSvg import QSvgRenderer
@@ -92,8 +90,8 @@ def _run_gui() -> int:
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
-    from calculon.paths import APP_ICON
-    from calculon.ui.directory_dialog import choose_sheets_directory
+    from calculon.instance import Instance
+    from calculon.paths import APP_ICON, config_dir
 
     QCoreApplication.setOrganizationName("sprytnyk.dev")
     QCoreApplication.setOrganizationDomain("sprytnyk.dev")
@@ -101,6 +99,17 @@ def _run_gui() -> int:
     QCoreApplication.setApplicationVersion(__version__)
     QApplication.setDesktopFileName("calculon")
     app = QApplication(sys.argv)
+    paths = [str(Path(arg).absolute()) for arg in sys.argv[1:]]
+    instance = Instance()
+    try:
+        if not instance.start(config_dir(), paths):
+            return 0
+    except OSError as exc:
+        say(str(exc))
+        return 1
+
+    from calculon.ui.directory_dialog import choose_sheets_directory
+
     icon = QIcon(str(APP_ICON))
     app.setWindowIcon(icon)
     settings = choose_sheets_directory()
@@ -112,6 +121,10 @@ def _run_gui() -> int:
     window = MainWindow(settings)
     window.setWindowIcon(icon)
     window.show()
+    instance.requested.connect(window.open_paths)
+    if paths:
+        window.open_paths(paths)
+    instance.accept_requests()
     return app.exec()
 
 

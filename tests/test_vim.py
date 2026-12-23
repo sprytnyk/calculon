@@ -59,6 +59,7 @@ def test_off_by_default(window) -> None:
     assert not window.editor.vim_on()
     assert window.editor.vim is None  # side-vim isn't even attached
     assert window.vim_mode_label.isHidden()
+    assert window.vim_command_bar is None
 
 
 def test_mode_and_pending_keys_in_the_status_bar(vim, app) -> None:
@@ -131,6 +132,7 @@ def test_command_line_appears_in_status_bar_without_moving_total(vim, app) -> No
     esc(ed)
     total_x = off_centre(vim.total_label, app)
     height = bar.height()
+    assert vim.vim_command_bar is None
     QTest.keyClicks(ed, ":")
     pump(app)
     command_bar = vim.vim_command_bar
@@ -624,6 +626,26 @@ def test_ctrl_o_and_ctrl_i_move_through_opened_sheets(vim) -> None:
     assert vim.current == ("sheet", first)
 
 
+def test_gt_and_gT_navigate_tabs_in_normal_mode(vim) -> None:
+    ed = vim.editor
+    vim.new_note()
+    vim.new_note()
+    QTest.keyClicks(ed, "igt gT.")
+    esc(ed)
+    assert ed.vim.mode is Mode.NORMAL
+    assert ed.toPlainText() == "gt gT."
+    QTest.keyClicks(ed, "gt")
+    assert vim.tabs.currentIndex() == 0
+    QTest.keyClicks(ed, "Ggg")
+    assert ed.textCursor().blockNumber() == 0
+    QTest.keyClicks(ed, "gT")
+    assert ed.toPlainText() == "gt gT."
+    for keys, index in (("1gt", 0), ("3gt", 2), ("2gt", 1), ("2gT", 2), ("4gt", 2)):
+        QTest.keyClicks(ed, keys)
+        assert vim.tabs.currentIndex() == index, keys
+    assert vim.vim_pending_label.isHidden()
+
+
 def test_help_sheet_allows_movement_but_no_edits(vim) -> None:
     vim.open_help()
     ed = vim.editor
@@ -713,6 +735,7 @@ def test_shortcuts_window_lists_vim_keys_only_when_on(vim) -> None:
     ]
     rows = dict(rows)
     assert rows["Move"].startswith("h j k l")
+    assert rows["Next or previous tab"] == "gt, gT"
     assert rows["Back to Normal mode"] == f"Esc, {ctrl('[')}"
     assert rows["Delete the previous word in Insert mode"] == ctrl("W")
     assert rows["Delete back to where typing started in Insert mode"] == ctrl("U")
@@ -861,6 +884,49 @@ def test_ctrl_w_moves_between_the_list_the_sheet_and_the_answers(vim, app) -> No
     assert app.focusWidget() is ed
     assert ed.toPlainText() == TEXT
     assert ed.textCursor().position() == 0  # h and l went to Ctrl+W, not the cursor
+
+
+def test_ctrl_w_from_an_unsaved_note(vim, app) -> None:
+    ed, tree = vim.editor, vim.sidebar.tree
+    vim.store.pin("Sheet.txt")
+    vim.sidebar.rebuild()
+    original = vim.current
+    row = vim.sidebar._find("pinned", "Sheet.txt")
+    tree.setCurrentItem(row)
+    vim.new_note()
+    note = vim.current
+    QTest.keyClicks(ed, "idraft")
+    esc(ed)
+    assert not tree.selectedItems()
+    ctrl_w(ed, "h")
+    assert app.focusWidget() is tree
+    assert tree.selectedItems() == [row]
+    assert vim.current == note
+    QTest.keyClicks(tree, "j")
+    assert tree.currentItem() is vim.sidebar._find("section", "")
+    ctrl_w(tree, "j")
+    assert vim.current == note
+    QTest.keyClick(tree, Qt.Key.Key_Tab, VIM_CTRL)
+    assert app.focusWidget() is ed
+    assert vim.current == original
+    ctrl_w(ed, "k")
+    assert vim.current == original
+    QTest.keyClick(ed, Qt.Key.Key_Tab, VIM_CTRL | Qt.KeyboardModifier.ShiftModifier)
+    assert vim.current == note
+    assert ed.toPlainText() == "draft"
+
+
+def test_ctrl_w_from_a_restored_note_starts_on_the_first_pin(vim, open_window, app) -> None:
+    vim.store.pin("Sheet.txt")
+    vim.new_note()
+    vim.editor.insertPlainText("draft")
+    assert vim.close()
+    restored = open_window()
+    pump(app)
+    tree = restored.sidebar.tree
+    ctrl_w(restored.editor, "h")
+    assert tree.selectedItems() == [restored.sidebar._find("pinned", "Sheet.txt")]
+    assert restored.editor.toPlainText() == "draft"
 
 
 def test_leaving_the_list_drops_a_ctrl_w(vim, app) -> None:
@@ -1192,7 +1258,7 @@ def test_move_directory_keeps_open_sheet_and_history(vim) -> None:
     tree.setCurrentItem(sidebar._find("directory", "Archive"))
     QTest.keyClick(tree, Qt.Key.Key_Return)
     assert vim.current == ("sheet", "Archive/Work/Plans.txt")
-    assert vim._sheet_history[-1] == "Archive/Work/Plans.txt"
+    assert vim.workspace.history[-1] == "Archive/Work/Plans.txt"
     assert vim.store.read("Archive/Work/Plans.txt") == "1"
 
 
@@ -1416,8 +1482,9 @@ def test_pane_keys_are_off_without_vim_mode(window, app) -> None:
     window.activateWindow()
     ed.setFocus()
     pump(app)
-    ed.setPlainText("")
+    window.new_note()
     ctrl_w(ed, "h")
+    assert window.tabs.count() == (2 if sys.platform == "darwin" else 1)
     assert app.focusWidget() is ed
     assert ed.toPlainText() == "h"  # a plain editor types the h
 
@@ -1508,3 +1575,45 @@ def test_focus_mode_key_gets_past_vim(vim) -> None:
     assert vim.menuBar().isHidden()
     QTest.keyClick(vim.editor, Qt.Key.Key_F, keys)
     assert not vim.menuBar().isHidden()
+
+
+def test_held_ctrl_w_waits_for_pane_direction(vim, app):
+    ed, tree = vim.editor, vim.sidebar.tree
+    for pane, key, expected in (
+        (ed, Qt.Key.Key_H, tree),
+        (tree, Qt.Key.Key_L, ed),
+        (ed.results, Qt.Key.Key_H, ed),
+    ):
+        pane.setFocus()
+        QTest.keyPress(pane, Qt.Key.Key_W, VIM_CTRL)
+        repeat = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_W, VIM_CTRL, "\x17", True)
+        QApplication.sendEvent(pane, repeat)
+        assert vim.vim_pending_label.text() == "^W"
+        QTest.keyRelease(pane, Qt.Key.Key_W, VIM_CTRL)
+        QTest.keyClick(pane, key)
+        assert app.focusWidget() is expected
+        assert vim.vim_pending_label.isHidden()
+
+
+@pytest.mark.parametrize("write", ["w", "wq"])
+def test_vim_tab_commands(vim, monkeypatch, write):
+    ed = vim.editor
+    vim.activateWindow()
+    assert QTest.qWaitForWindowActive(vim)
+    original = vim.current
+    QTest.keyClick(ed, Qt.Key.Key_N, APP_CTRL)
+    note = vim.current
+    assert note[0] == "note"
+    QTest.keyClicks(ed, "ihello")
+    esc(ed)
+    monkeypatch.setattr(vim, "_ask_text", lambda *_: ("Named", False))
+    command(vim, ed, "wq")
+    assert vim.current == note
+    monkeypatch.setattr(vim, "_ask_text", lambda *_: ("Named", True))
+    command(vim, ed, write)
+    assert vim.store.read("Named.txt") == "hello"
+    if write == "w":
+        assert vim.current == ("sheet", "Named.txt")
+        command(vim, ed, "q")
+    assert vim.current == original
+    assert vim.isVisible()

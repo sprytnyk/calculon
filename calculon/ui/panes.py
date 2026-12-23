@@ -7,10 +7,10 @@ window hook."""
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QFocusEvent, QKeyEvent
 from PySide6.QtWidgets import QApplication, QWidget
-from side_vim.keys import key_token, map_layout
 
 from .editor import SheetEdit
 from .sidebar import DIRECTORY, PINNED, SHEET, TRASHED, TRASHED_DIR, Sidebar
+from .vim import mapped_key
 
 WINDOW = "<C-w>"
 # the key after Ctrl+W, read the way side-vim reads it in the sheet
@@ -38,8 +38,6 @@ class PaneKeys(QObject):
         editor.vim_window.connect(lambda key: self.jump(editor, key))
 
     def jump(self, pane: QObject, key: str) -> None:
-        """Ctrl+W and key, pressed in pane: h goes to the pane on the left, l to the
-        one on the right. Other keys, and a step past the last pane, do nothing."""
         panes: list[QWidget] = [self.sidebar.tree] if self.sidebar.isVisible() else []
         panes.append(self.editor)
         if self.editor.results.isVisible():
@@ -50,7 +48,9 @@ class PaneKeys(QObject):
             return
         if 0 <= here + step < len(panes):
             target = panes[here + step]
-            if pane is self.editor.results and target is self.editor:
+            if target is self.sidebar.tree:
+                self.sidebar.focus_tree()
+            elif pane is self.editor.results and target is self.editor:
                 self.editor.focus_at_cursor()
             else:
                 target.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -74,9 +74,12 @@ class PaneKeys(QObject):
         if kind not in key_events or not self.editor.vim_on():
             return False
         assert isinstance(event, QKeyEvent)
-        token = self._token(event)
+        token = mapped_key(event, self.editor.vim)
         if token is None:
             return False  # Shift on its own, say
+        if token == WINDOW and event.isAutoRepeat():
+            event.accept()
+            return True
         if kind == QEvent.Type.ShortcutOverride:
             # after Ctrl+W every key is ours, even Ctrl+L, Calculon's own shortcut
             if (
@@ -120,12 +123,6 @@ class PaneKeys(QObject):
         if watched is self.sidebar.tree:
             return self._list_key(token)
         return self._results_key(token)
-
-    def _token(self, event: QKeyEvent) -> str | None:
-        """The key as side-vim reads it, Ukrainian letters included."""
-        token = key_token(event)
-        vim = self.editor.vim
-        return map_layout(token, vim.layout_map) if token and vim else token
 
     def _wait(self, on: bool) -> None:
         self._waiting = on

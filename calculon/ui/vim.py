@@ -1,8 +1,11 @@
 """What Calculon shows for side-vim's vim mode: the mode label and the keys."""
 
 import sys
+from typing import TYPE_CHECKING
 
-from side_vim import Mode, char_class, split_clusters, utf16_len
+if TYPE_CHECKING:
+    from PySide6.QtGui import QKeyEvent
+    from side_vim import Mode, VimMode
 
 # what vim shows at the bottom left; Normal mode shows nothing
 LABELS = {
@@ -16,6 +19,13 @@ def label(mode: Mode) -> str:
     return LABELS.get(mode.value, "")
 
 
+def mapped_key(event: QKeyEvent, vim: VimMode) -> str | None:
+    from side_vim.keys import key_token, map_layout
+
+    key = key_token(event)
+    return map_layout(key, vim.layout_map) if key else key
+
+
 def ctrl(key: str) -> str:
     """A Ctrl key as side-vim reads it: the physical Control key, also on macOS."""
     return f"⌃{key}" if sys.platform == "darwin" else f"Ctrl+{key}"
@@ -23,6 +33,8 @@ def ctrl(key: str) -> str:
 
 def previous_word_width(text: str) -> int:
     """How many Qt positions Ctrl+W removes, including trailing blanks."""
+    from side_vim import char_class, split_clusters, utf16_len
+
     start = len(text)
     word_class = 0
     for cluster in reversed(split_clusters(text)):
@@ -91,6 +103,7 @@ def key_sections(*, plain_mode: bool = False) -> list[tuple[str, list[tuple[str,
             [
                 ("sheet", "vim_save", ":w, :wq, :q"),
                 ("sheet", "vim_sheet_history", f"{ctrl('O')}, {ctrl('I')}"),
+                ("sheet", "vim_tabs", "gt, gT"),
                 (
                     "sidebar",
                     "vim_panes_plain" if plain_mode else "vim_panes",

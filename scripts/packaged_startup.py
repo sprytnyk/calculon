@@ -108,6 +108,11 @@ def instrument(source: Path) -> None:
             "    app = QApplication(sys.argv)": (
                 '    mark("qt_start")\n    app = QApplication(sys.argv)\n    mark("qt_end")'
             ),
+            "    from calculon.ui.directory_dialog import choose_sheets_directory": (
+                '    mark("directory_import_start")\n'
+                "    from calculon.ui.directory_dialog import choose_sheets_directory\n"
+                '    mark("directory_import_end")'
+            ),
             "    settings = choose_sheets_directory()": (
                 "    from startup_trace import accept_directory\n"
                 '    mark("directory_start")\n    accept_directory()\n'
@@ -259,6 +264,10 @@ def durations(points: dict[str, int]) -> dict[str, float]:
         + ms("qt_end", "window_imports_start")
         + ms("window_imports_end", "shown")
     )
+    if points["directory_import_start"] > points["qt_end"]:
+        directory_import = ms("directory_import_start", "directory_import_end")
+        imports += directory_import
+        setup -= directory_import
     values = (
         ms("spawn", "painted"),
         ms("spawn", "runtime_hooks"),

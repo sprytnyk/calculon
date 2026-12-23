@@ -47,7 +47,7 @@ and click **Open Anyway**.
 
 ## Using Calculon
 
-Choose **New Sheet** in the File menu and paste these lines.
+Choose **New Note** in the File menu and paste these lines.
 
 ```text
 rent = $1,450
@@ -78,17 +78,49 @@ as in `round(1234; 2)`.
 Open the **Help** sheet for more examples. Calculon also understands most
 [Soulver syntax](https://documentation.soulver.app/), including exported line references.
 
+## Tabs and notes
+
+Choose **New Note** (Ctrl+N) to start writing. When you choose **Save**,
+Calculon asks for a name and creates a sheet. To name the sheet before
+you start, choose **New Sheet**.
+
+The File menu uses the current directory for new notes, sheets and
+directories. To use a different directory, right-click it in the sidebar
+and choose the action there. Ctrl+Shift+N creates a directory.
+
+Click a sheet to preview it. Each new preview replaces the previous one.
+Double-click a sheet or edit it to keep it open. Use Ctrl+Tab and
+Ctrl+Shift+Tab to switch tabs, including on macOS.
+
+Closing the window keeps your unsaved notes. Closing a note's tab lets
+you save or discard it. When you switch back to a sheets directory in
+Settings, Calculon restores its tabs, unsaved notes and expanded directories.
+
+Each computer keeps its own tab layout. Calculon opens synced notes
+when you reopen the sheets directory.
+
+## Open a file from the command line
+
+Run `calculon file.txt` to open a UTF-8 file in the same window.
+**Calculon saves edits to the original file as you type**, even outside
+the sheets directory. You can view read-only files. If the file doesn't
+exist, Calculon starts a note and creates the file when you choose **Save**.
+
 ## Sheets
 
 Calculon saves each sheet as a `.txt` file as you type. On first launch, it
 suggests `~/Documents/Calculon`. You can change the directory in Settings.
 
-Sync or back up the whole directory to keep your pins and sort order in
-`.calculon.json` and deleted sheets in `.trash/`.
+Include hidden files and directories when you sync or back up your sheets.
+Calculon stores each unsaved note as a separate `.txt` file in `.notes/`.
+It keeps pins and sort order in `.calculon.json` and deleted sheets in `.trash/`.
 
-If a sheet changes on disk while you're editing it, choose **Save a copy** to keep
-both versions. If Windows blocks saving in Documents, allow Calculon in Windows
-Security or choose another directory.
+If another program changes a sheet or an external file while you edit it,
+choose **Save a copy** to keep both versions. You can also reload the file
+to discard your edits or overwrite the file with your changes.
+
+If Windows blocks saving in Documents, allow Calculon in Windows Security
+or choose another directory.
 
 ## Exchange rates
 

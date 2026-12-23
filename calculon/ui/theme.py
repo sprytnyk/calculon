@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -234,6 +234,20 @@ class _Style(QProxyStyle):
     def drawPrimitive(self, element, option, painter, widget=None) -> None:  # noqa: N802
         if element == QStyle.PrimitiveElement.PE_FrameFocusRect and isinstance(widget, QPushButton):
             return  # the themed border already shows keyboard focus
+        primitive = QStyle.PrimitiveElement
+        if (
+            element in (primitive.PE_IndicatorArrowLeft, primitive.PE_IndicatorArrowRight)
+            and widget is not None
+            and widget.objectName() in ("ScrollLeftButton", "ScrollRightButton")
+        ):
+            painter.save()
+            painter.translate(option.rect.toRectF().center())
+            painter.rotate(-90 if element == primitive.PE_IndicatorArrowLeft else 90)
+            if not widget.isEnabled():
+                painter.setOpacity(0.35)
+            icons.icon("caret_up").paint(painter, QRect(-8, -8, 16, 16))
+            painter.restore()
+            return
         super().drawPrimitive(element, option, painter, widget)
 
     def styleHint(self, hint, option=None, widget=None, data=None) -> int:  # noqa: N802
@@ -297,6 +311,20 @@ def apply(app: QApplication, theme: Theme) -> None:
     css = f"""
         QMainWindow::separator {{ background: {theme.border}; width: 1px; }}
         QSplitter::handle {{ background: {theme.border}; }}
+        QTabBar#sheets::tab {{ background: {theme.sidebar}; color: {theme.muted};
+            padding: 6px 6px 8px 12px; border-top: 2px solid transparent;
+            border-right: 1px solid {theme.border}; min-width: 136px; max-width: 260px; }}
+        QTabBar#sheets::tab:hover {{ background: {theme.surface}; color: {theme.text}; }}
+        QTabBar#sheets::tab:selected {{ background: {theme.bg}; color: {theme.text};
+            border-top: 2px solid {theme.accent}; }}
+        QTabBar#sheets::scroller {{ width: 60px; }}
+        QTabBar#sheets QToolButton {{ border: none; background: {theme.sidebar}; }}
+        QTabBar#sheets QToolButton#ScrollLeftButton {{ border-left: 1px solid {theme.border}; }}
+        QTabBar#sheets QToolButton:enabled:hover {{ background: {theme.surface}; }}
+        QTabBar#sheets QToolButton:pressed {{ background: {theme.selection}; }}
+        QTabBar#sheets QToolButton#tabClose {{ margin-right: 8px; border-radius: 4px;
+            background: transparent; }}
+        QTabBar#sheets QToolButton#tabClose:hover {{ background: {theme.border}; }}
         QStatusBar {{ background: {theme.sidebar}; color: {theme.muted};
                       border-top: 1px solid {theme.border}; }}
         QStatusBar QLabel {{ color: {theme.muted}; padding: 0 6px; }}

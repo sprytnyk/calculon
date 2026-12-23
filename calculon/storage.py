@@ -8,6 +8,7 @@ import contextlib
 import json
 import os
 import shutil
+import stat
 import tempfile
 import time
 from collections.abc import Callable
@@ -16,6 +17,7 @@ from pathlib import Path
 
 META_FILE = ".calculon.json"
 TRASH_DIR = ".trash"
+NOTES_DIR = ".notes"
 EXT = ".txt"
 _REPLACE_ATTEMPTS = 6
 
@@ -34,6 +36,10 @@ def sheet_file_text(text: str) -> str:
 
 
 class StorageError(OSError):
+    pass
+
+
+class NotRegularFile(StorageError):
     pass
 
 
@@ -65,7 +71,7 @@ class SheetStore:
         return data
 
     def _save_meta(self) -> None:
-        _atomic_write(self.root / META_FILE, json.dumps(self.meta, indent=1, ensure_ascii=False))
+        atomic_write(self.root / META_FILE, json.dumps(self.meta, indent=1, ensure_ascii=False))
 
     def path(self, rel: str) -> Path:
         p = (self.root / rel).resolve()
@@ -160,20 +166,26 @@ class SheetStore:
             try:
                 if q in self.read(rel).lower():
                     hits.append(rel)
-            except OSError:
+            except OSError, UnicodeDecodeError:
                 continue
         return hits
 
     def read(self, rel: str) -> str:
-        return self.path(rel).read_text(encoding="utf-8")
+        return read_file(self.path(rel))
 
     def write(self, rel: str, text: str, *, expected_text: str | None = None) -> None:
-        _atomic_write(self.path(rel), sheet_file_text(text), expected_text)
+        atomic_write(self.path(rel), sheet_file_text(text), expected_text)
 
-    def create_sheet(self, directory: str = "", name: str = "Untitled", text: str = "") -> str:
+    def create_sheet(
+        self,
+        directory: str = "",
+        name: str = "Untitled",
+        text: str = "",
+        reserved: set[Path] | None = None,
+    ) -> str:
         base = self.path(directory) if directory else self.root
-        target = _unique(base, _safe(name), EXT)
-        _atomic_write(target, sheet_file_text(text))
+        target = _unique(base, _safe(name), EXT, reserved)
+        atomic_write(target, sheet_file_text(text))
         return self.rel(target)
 
     def create_directory(self, parent: str = "", name: str = "New directory") -> str:
@@ -189,9 +201,9 @@ class SheetStore:
             raise StorageError("name can't be empty")
         dst_name = new_name + (EXT if not src.is_dir() else "")
         dst = src.with_name(dst_name)
-        if dst == src:
+        if dst.name == src.name:
             return rel
-        if dst.exists() and dst.name.lower() != src.name.lower():
+        if os.path.lexists(dst) and (dst.name in os.listdir(src.parent) or not src.samefile(dst)):
             raise StorageError(f"{new_name} already exists")
         src.rename(dst)
         new_rel = self.rel(dst)
@@ -203,7 +215,9 @@ class SheetStore:
         self._save_meta()
         return new_rel
 
-    def move(self, rel: str, directory: str, index: int | None = None) -> str:
+    def move(
+        self, rel: str, directory: str, index: int | None = None, *, unpin: bool = False
+    ) -> str:
         """Move a sheet or directory into directory, at position index among its siblings."""
         src = self.path(rel)
         dest_dir = self.path(directory) if directory else self.root
@@ -216,6 +230,8 @@ class SheetStore:
         else:
             dst = src
         new_rel = self.rel(dst)
+        if unpin and self.is_pinned(rel):
+            self.meta["pinned"].remove(rel)
         self._replace_refs(rel, new_rel)
         old_order = self.meta["order"].get(old_directory, [])
         if src.name in old_order:
@@ -284,7 +300,7 @@ class SheetStore:
         path = (root / name).resolve()
         if not path.is_relative_to(root):
             raise StorageError("outside the trash directory")
-        return path.read_text(encoding="utf-8")
+        return read_file(path)
 
     def restore(self, name: str) -> str:
         src = self.trash_dir / _safe_component(name)
@@ -357,32 +373,67 @@ def _safe_component(name: str) -> str:
     return name
 
 
-def _unique(directory: Path, stem: str, suffix: str) -> Path:
+def _unique(directory: Path, stem: str, suffix: str, reserved: set[Path] | None = None) -> Path:
     stem = stem or "Untitled"
     candidate = directory / f"{stem}{suffix}"
     n = 2
-    while os.path.lexists(candidate):  # a broken symlink takes the name too
+    while os.path.lexists(candidate) or (reserved and candidate in reserved):
         candidate = directory / f"{stem} {n}{suffix}"
         n += 1
     return candidate
 
 
-def _atomic_write(path: Path, text: str, expected_text: str | None = None) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def read_file(path: Path, *, external: bool = False) -> str:
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise NotRegularFile(str(path))
+    return path.read_text(encoding="utf-8", newline="" if external else None)
+
+
+def writable(path: Path) -> bool:
+    return bool(path.stat().st_mode & 0o222) and os.access(path, os.W_OK)
+
+
+def create_file(path: Path, text: str) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as output:
+            output.write(text)
+        if os.name == "nt":
+            os.rename(tmp, path)
+        else:
+            os.link(tmp, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+
+
+def _check_for_changes(path: Path, expected_text: str, *, external: bool) -> None:
+    try:
+        disk_text = read_file(path, external=external)
+    except FileNotFoundError, UnicodeDecodeError:
+        disk_text = None
+    if disk_text != expected_text:
+        raise SheetChangedError(disk_text)
+    if not writable(path):
+        raise PermissionError(f"Read-only file: {path}")
+
+
+def atomic_write(
+    path: Path, text: str, expected_text: str | None = None, *, external: bool = False
+) -> None:
+    if expected_text is None:
+        path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=path.suffix)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(text)
+        if external:
+            shutil.copymode(path, tmp)
         # Windows can briefly deny replacement while another process has a file open.
         for attempt in range(_REPLACE_ATTEMPTS):
             try:
                 if expected_text is not None:
-                    try:
-                        disk_text = path.read_text(encoding="utf-8")
-                    except FileNotFoundError, UnicodeDecodeError:
-                        disk_text = None
-                    if disk_text != expected_text:
-                        raise SheetChangedError(disk_text)
+                    _check_for_changes(path, expected_text, external=external)
                 os.replace(tmp, path)
                 break
             except PermissionError as exc:

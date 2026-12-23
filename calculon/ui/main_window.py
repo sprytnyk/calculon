@@ -4,9 +4,7 @@ import contextlib
 import logging
 import sys
 import threading
-from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum, auto
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -14,6 +12,7 @@ from PySide6.QtCore import (
     QFileSystemWatcher,
     QLibraryInfo,
     QObject,
+    QSignalBlocker,
     Qt,
     QTimer,
     QTranslator,
@@ -52,17 +51,19 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from side_vim import CommandLine
 
 from ..engine import SheetResult, format_value
 from ..engine.format import MONTHS_EN, MONTHS_UK, format_time
+from ..file_sync import Action, Conflict, Decision, decide
 from ..help_sheet import read_help
-from ..paths import FONTS
+from ..paths import FONTS, data_dir
 from ..rates import RatesService
+from ..sessions import Session
 from ..settings import Settings, open_settings, own_words_file, read_bool
 from ..spelling import AUTOMATIC_SPELLING, SpellChecker, Status, probe
-from ..storage import EXT, SheetChangedError, SheetStore, StorageError, sheet_file_text
+from ..storage import NotRegularFile, SheetChangedError, SheetStore, writable
 from ..translations import LANGUAGES, tr
+from ..workspace import EXTERNAL, FILES, HELP, NOTE, SHEET, TRASHED, Document, Workspace, inside
 from . import icons
 from . import theme as themes
 from .directory_dialog import directory_error
@@ -70,44 +71,12 @@ from .editor import EDIT_MENU, KIND_ORDER, SheetEdit, sheet_text
 from .find_bar import FindBar
 from .panes import PaneKeys
 from .shortcuts_dialog import ShortcutsDialog, key_text
-from .sidebar import DIRECTORY, HELP, SHEET, TRASHED, Sidebar
+from .sidebar import DIRECTORY, Sidebar
+from .tabs import Tabs, title
 
 log = logging.getLogger(__name__)
 FONT_FAMILY = "Fira Code"
 SAVE_DELAY_MS = 500
-
-WELCOME = """# My first sheet
-// Type a line, get an answer on the right. Help is in the sidebar.
-
-groceries = $45
-rent = €900 in USD
-20% off $80
-total
-"""
-
-
-class _SheetSync(Enum):
-    WATCH = auto()
-    SAVE = auto()
-    RELOAD = auto()
-    OVERWRITE = auto()
-
-
-@dataclass(frozen=True)
-class _SheetConflict:
-    disk_text: str | None  # the file text Overwrite replaces, None if unreadable
-
-
-@dataclass
-class _OpenSheet:
-    """A document and the file and editor text recorded at the last save or reload.
-
-    An inactive document must still hold editor_text. Save a copy drops the original's
-    document so reopening it reads the file."""
-
-    doc: QTextDocument
-    disk_text: str | None  # the file's text then, None if it was missing
-    editor_text: str  # the editor's text then
 
 
 class ClickLabel(QLabel):
@@ -116,11 +85,6 @@ class ClickLabel(QLabel):
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
-
-
-def _inside(key: str, rel: str) -> bool:
-    """Whether key is the path rel or a path inside the directory rel."""
-    return key == rel or key.startswith(rel + "/")
 
 
 def load_fonts() -> str:
@@ -146,19 +110,13 @@ class MainWindow(QMainWindow):
         self.theme = themes.resolve(self.settings.theme, self.settings.colours)
         themes.apply(QApplication.instance(), self.theme)
         self.font_family = load_fonts()
-        self.store, sheets = self._open_store(self.settings.sheets_dir)
-        self.current: tuple[str, str] = ("", "")  # (kind, key)
+        self.workspace, sheets = Workspace.open(self.settings.sheets_dir)
+        self.session = Session(self.store.root, data_dir())
+        self._views: dict[Document, QTextDocument] = {}
+        self._closing: Document | None = None
         self._dirty = False
-        self._sheet_conflict: _SheetConflict | None = None
+        self._sheet_conflict: Conflict | None = None
         self._qt_translator: QTranslator | None = None
-        # one document per opened sheet, so undo survives switching sheets
-        self._docs: dict[str, _OpenSheet] = {}
-        # the sheet currently shown in the editor
-        self._sheet: _OpenSheet | None = None
-        self._positions: dict[str, tuple[int, int]] = {}  # cursor and scroll per sheet
-        self._sheet_history: list[str] = []
-        self._sheet_history_index = -1
-        self._loose_doc: QTextDocument | None = None  # help or trash: not kept
         self._focus = False
         self._sidebar_before_focus = True  # whether to show the sidebar when focus mode ends
 
@@ -171,42 +129,47 @@ class MainWindow(QMainWindow):
         self._actions: dict[str, QAction] = {}
         self._editor_focused = False
         self.editor.results_width = self.settings.results_width
+        self.session_error = QLabel()
+        self.session_error.setWordWrap(True)
+        self.session_error.setTextFormat(Qt.TextFormat.PlainText)
+        self.session_error.hide()
         self.banner = QLabel()
+        self.banner.setWordWrap(True)
         self.banner.setObjectName("banner")
         self.banner.hide()
         self.conflict_notice = QWidget()
         self.conflict_notice.setObjectName("conflictNotice")
         self.conflict_notice.hide()
-        conflict = QHBoxLayout(self.conflict_notice)
+        conflict = QVBoxLayout(self.conflict_notice)
         self.conflict_text = QLabel()
         self.conflict_text.setWordWrap(True)
-        conflict.addWidget(self.conflict_text, 1)
+        self.conflict_text.setTextFormat(Qt.TextFormat.PlainText)
+        conflict.addWidget(self.conflict_text)
+        self._conflict_actions = QHBoxLayout()
+        conflict.addLayout(self._conflict_actions)
         self.reload_from_disk_button = QPushButton()
-        self.reload_from_disk_button.clicked.connect(lambda: self._sync_sheet(_SheetSync.RELOAD))
-        conflict.addWidget(self.reload_from_disk_button)
+        self.reload_from_disk_button.clicked.connect(lambda: self._sync_sheet(Action.RELOAD))
+        self._conflict_actions.addWidget(self.reload_from_disk_button)
         self.save_copy_button = QPushButton()
         self.save_copy_button.clicked.connect(self._save_conflict_copy)
-        conflict.addWidget(self.save_copy_button)
+        self._conflict_actions.addWidget(self.save_copy_button)
         self.overwrite_button = QPushButton()
-        self.overwrite_button.clicked.connect(lambda: self._sync_sheet(_SheetSync.OVERWRITE))
-        conflict.addWidget(self.overwrite_button)
+        self.overwrite_button.clicked.connect(lambda: self._sync_sheet(Action.OVERWRITE))
+        self._conflict_actions.addWidget(self.overwrite_button)
         right = QWidget()
         box = QVBoxLayout(right)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
+        self.tabs = Tabs(self.t)
+        self.tabs.currentChanged.connect(self._select_tab)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        box.addWidget(self.tabs)
+        box.addWidget(self.session_error)
         box.addWidget(self.banner)
         box.addWidget(self.conflict_notice)
         box.addWidget(self.editor, 1)
         self.find_bar = FindBar(self.editor, self.t)
         box.addWidget(self.find_bar)
-        self.vim_command_bar = CommandLine()
-        self.vim_command_bar.setObjectName("vimCommandBar")
-        self.vim_command_bar.register("w", lambda args: self._vim_save(args, close=False))
-        self.vim_command_bar.register("wq", lambda args: self._vim_save(args, close=True))
-        self.vim_command_bar.register("q", self._vim_quit)
-        self.vim_command_bar.unknown_command.connect(
-            lambda command: self.show_message(self.t("vim_unknown_command", command=command), 5000)
-        )
         self.splitter = QSplitter()
         self.splitter.addWidget(self.sidebar)
         self.splitter.addWidget(right)
@@ -227,7 +190,7 @@ class MainWindow(QMainWindow):
         self.vim_mode_label = QLabel()
         self.vim_mode_label.setObjectName("vimMode")
         self.vim_mode_label.hide()
-        self.vim_command_bar.installEventFilter(self)
+        self.vim_command_bar = None
         self.vim_pending_label = QLabel()
         self.vim_pending_label.setObjectName("vimPending")
         self.vim_pending_label.hide()
@@ -244,7 +207,8 @@ class MainWindow(QMainWindow):
         left = QHBoxLayout()
         left.addWidget(self.sidebar_button)
         left.addWidget(self.vim_mode_label)
-        left.addWidget(self.vim_command_bar, 1)
+        self._command_layout = QHBoxLayout()
+        left.addLayout(self._command_layout, 1)
         left.addStretch()
         status.addWidget(self.total_label, 0, 1)
         # a short note like "Copied $30.00" shows in the total's place for a moment
@@ -277,11 +241,12 @@ class MainWindow(QMainWindow):
             lambda text: self._show_vim(self.vim_pending_label, text)
         )
         self.editor.vim_search.connect(lambda forward: self.find_bar.open(backward=not forward))
-        self.editor.vim_command.connect(lambda: self.vim_command_bar.open(self.editor))
+        self.editor.vim_command.connect(lambda: self._open_vim_command(self.editor))
         self.editor.vim_sheet_history.connect(self._jump_sheet_history)
+        self.editor.vim_tab.connect(self._vim_tab)
         # vim mode's Ctrl+W h/l between the sheet list, the sheet and its answers
         self.pane_keys = PaneKeys(self.sidebar, self.editor, self)
-        self.pane_keys.command_requested.connect(self.vim_command_bar.open)
+        self.pane_keys.command_requested.connect(self._open_vim_command)
         self.pane_keys.pending_changed.connect(
             lambda text: self._show_vim(self.vim_pending_label, text)
         )
@@ -291,6 +256,13 @@ class MainWindow(QMainWindow):
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(SAVE_DELAY_MS)
         self._save_timer.timeout.connect(self.save_current)
+        self._session_timer = QTimer(self)
+        self._session_timer.setSingleShot(True)
+        self._session_timer.setInterval(SAVE_DELAY_MS)
+        self._session_timer.timeout.connect(self._save_session)
+        self.tabs.tabMoved.connect(self._move_tab)
+        self.conflict_notice.installEventFilter(self)
+        self.tabs.tabBarDoubleClicked.connect(self._keep_tab)
         self.editor.textChanged.connect(self._text_changed)
         self.editor.evaluated.connect(self._show_total)
         self.editor.copied.connect(self._copy)
@@ -302,9 +274,11 @@ class MainWindow(QMainWindow):
         self.file_watcher.fileChanged.connect(self._file_changed)
 
         s = self.sidebar
-        s.open_sheet.connect(lambda rel: self.open_sheet(rel))
+        s.open_sheet.connect(self.open_sheet)
+        s.preview_sheet.connect(lambda rel: self.open_sheet(rel, preview=True))
         s.open_help.connect(self.open_help)
         s.open_trashed.connect(self.open_trashed)
+        s.new_note.connect(self.new_note)
         s.new_sheet.connect(self.new_sheet)
         s.new_directory.connect(self.new_directory)
         s.rename.connect(self.rename)
@@ -342,15 +316,6 @@ class MainWindow(QMainWindow):
     def _directory_error(self, directory: str, exc: OSError) -> str:
         return directory_error(self.settings.language, directory, exc)
 
-    def _open_store(self, directory: str) -> tuple[SheetStore, list[str]]:
-        if not directory:
-            raise StorageError("no sheets directory chosen")
-        store = SheetStore(Path(directory).expanduser())
-        sheets = store.all_sheets()
-        if not sheets and not store.trashed() and not store.meta["order"]:
-            sheets = [store.create_sheet("", "Welcome", WELCOME)]
-        return store, sheets
-
     def _restore_window(self) -> None:
         qs = open_settings()
         geo = qs.value("window/geometry")
@@ -364,12 +329,18 @@ class MainWindow(QMainWindow):
         self.set_sidebar_visible(read_bool(qs.value("window/sidebar", True)))
         self.set_focus_mode(read_bool(qs.value("window/focus", False)))
 
-    def _open_initial(self, sheets: list[str] | None) -> None:
-        if not self.save_current():
+    def _open_initial(self, sheets: list[str], *, switching: bool = False) -> None:
+        active = self.session.restore(self.workspace, sheets)
+        if self.session.read_error:
+            self._session_failed(self.session.read_error)
+        if self.session.expanded is not None:
+            self.sidebar.expanded = self.session.expanded
+            self.sidebar.rebuild()
+        if active and self._activate(active):
             return
-        last = self.settings.last_sheet
-        for _ in range(2):
-            if sheets is None:
+        last = "" if switching else self.settings.last_sheet
+        for attempt in range(2):
+            if attempt:
                 sheets = self.store.all_sheets()
             if last and last in sheets:
                 rel = last
@@ -382,17 +353,19 @@ class MainWindow(QMainWindow):
             try:
                 text = self.store.read(rel)
             except FileNotFoundError:
-                sheets = None
+                continue
             except (OSError, UnicodeDecodeError) as exc:
                 QMessageBox.warning(self, self.t("app_name"), str(exc))
-                return
-            else:
-                self._open_saved_sheet(rel, text)
-                return
+                break
+            self._load(self.workspace.sheet(rel), text)
+            return
         self.open_help()
 
     # menu text key -> icon name, where they differ
     ICONS = {
+        "close_tab": "close",
+        "next_tab": "caret_down",
+        "previous_tab": "caret_up",
         "toggle_comment": "comment",
         "find_in_sheet": "search",
         "find_next": "caret_down",
@@ -463,20 +436,21 @@ class MainWindow(QMainWindow):
         standard_key = QKeySequence.StandardKey
         mac = sys.platform == "darwin"
         m = bar.addMenu(self.t("menu_file"))
-        self._action(
-            m,
-            "new_sheet",
-            lambda: self.new_sheet(self.sidebar.current_directory()),
-            standard_key.New,
-        )
+        self._action(m, "new_note", lambda: self.new_note(), standard_key.New)
+        self._action(m, "new_sheet", lambda: self.new_sheet(self.sidebar.current_directory()))
         self._action(
             m,
             "new_directory",
             lambda: self.new_directory(self.sidebar.current_directory()),
             "Ctrl+Shift+N",
         )
+        close_key = "Ctrl+Shift+W" if self.settings.vim_mode and not mac else "Ctrl+W"
+        self._action(m, "close_tab", lambda: self.close_tab(self.tabs.currentIndex()), close_key)
+        tab_ctrl = "Meta" if mac else "Ctrl"
+        self._action(m, "next_tab", lambda: self._step_tab(1), f"{tab_ctrl}+Tab")
+        self._action(m, "previous_tab", lambda: self._step_tab(-1), f"{tab_ctrl}+Shift+Tab")
         self._action(m, "open_directory", lambda: self.show_in_directory(""))
-        self._action(m, "save", lambda: self.save_current(feedback=True), standard_key.Save)
+        self._action(m, "save", self._save_explicit, standard_key.Save)
         m.addSeparator()
         self._action(m, "settings", self.open_settings, "Ctrl+,")
         m.addSeparator()
@@ -614,6 +588,17 @@ class MainWindow(QMainWindow):
         return super().event(event)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        if obj is self.conflict_notice and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            actions = self._conflict_actions
+            buttons = (self.reload_from_disk_button, self.save_copy_button, self.overwrite_button)
+            needed = (
+                sum(b.sizeHint().width() for b in buttons if not b.isHidden())
+                + 2 * actions.spacing()
+            )
+            narrow = needed > self.conflict_notice.width() - 24
+            actions.setDirection(
+                actions.Direction.TopToBottom if narrow else actions.Direction.LeftToRight
+            )
         if obj is self.vim_command_bar:
             if event.type() == QEvent.Type.Show:
                 self.vim_mode_label.hide()
@@ -676,7 +661,8 @@ class MainWindow(QMainWindow):
         self.editor.set_line_numbers(s.line_numbers)
         self.editor.set_vim(s.vim_mode)
         if not s.vim_mode:
-            self.vim_command_bar.hide()
+            if self.vim_command_bar:
+                self.vim_command_bar.hide()
             self.pane_keys.reset()
         self.sidebar.tree.vim_selection = s.vim_mode
         self.sidebar.tree.viewport().update()
@@ -688,6 +674,8 @@ class MainWindow(QMainWindow):
         self._load_qt_translation()
         self.sidebar.tr_ = self.t
         self.sidebar.retranslate()
+        self.tabs.retranslate()
+        self.tabs.render(self.workspace)
         self.find_bar.retranslate()
         self.editor.kind_labels = {k: self.t(f"kind_{k}") for k in KIND_ORDER}
         self.editor.words = {k: self.t(f"word_{k}") for k in ("total", "prev", "line")}
@@ -705,7 +693,25 @@ class MainWindow(QMainWindow):
 
     def _show_vim_mode(self, text: str) -> None:
         self.vim_mode_label.setText(text)
-        self.vim_mode_label.setVisible(bool(text) and self.vim_command_bar.isHidden())
+        bar = self.vim_command_bar
+        self.vim_mode_label.setVisible(bool(text) and (bar is None or bar.isHidden()))
+
+    def _open_vim_command(self, source: QWidget) -> None:
+        if self.vim_command_bar is None:
+            from side_vim import CommandLine
+
+            bar = CommandLine()
+            bar.setObjectName("vimCommandBar")
+            bar.register("w", lambda args: self._vim_save(args, close=False))
+            bar.register("wq", lambda args: self._vim_save(args, close=True))
+            bar.register("q", self._vim_quit)
+            bar.unknown_command.connect(
+                lambda cmd: self.show_message(self.t("vim_unknown_command", command=cmd), 5000)
+            )
+            bar.installEventFilter(self)
+            self._command_layout.addWidget(bar)
+            self.vim_command_bar = bar
+        self.vim_command_bar.open(source)
 
     def _load_qt_translation(self) -> None:
         """Qt's own texts (Close, OK, Cancel, Yes, No) in the UI language."""
@@ -760,25 +766,27 @@ class MainWindow(QMainWindow):
             if not self.save_current():
                 return
             try:
-                store, sheets = self._open_store(new.sheets_dir)
+                workspace, sheets = Workspace.open(new.sheets_dir)
             except OSError as exc:
                 QMessageBox.warning(
                     self, self.t("settings_title"), self._directory_error(new.sheets_dir, exc)
                 )
                 new.sheets_dir = self.settings.sheets_dir
+                directory_changed = False
             else:
-                self._forget_documents(lambda _rel: True)
-                self._sheet_history.clear()
-                self._sheet_history_index = -1
-                self.current = ("", "")
-                self.store = store
-                self.sidebar.set_store(store)
+                if not self._save_session():
+                    return
+                self.workspace = workspace
+                self.session = Session(self.store.root, data_dir())
+                self.editor.setReadOnly(True)
+                self.session_error.hide()
+                self.sidebar.set_store(self.store)
         self.settings = new
         self.settings.save()
         self.rates.set_sources(new.rates_sources())
         self.apply_settings()
         if directory_changed:
-            self._open_initial(sheets)
+            self._open_initial(sheets, switching=True)
         elif help_changed and self.current[0] == HELP:
             self.open_help()
         self._warn_missing_english_dictionary()
@@ -831,6 +839,7 @@ class MainWindow(QMainWindow):
             self.set_sidebar_visible(self._sidebar_before_focus)
         self._focus = on
         self.menuBar().setHidden(on)
+        self.tabs.setHidden(on)
         self._update_calculator_status()
         self._actions["focus_mode"].setChecked(on)
 
@@ -1026,262 +1035,424 @@ class MainWindow(QMainWindow):
             self._spell = checker
         self._apply_spelling()
 
-    def _title(self) -> str:
-        kind, key = self.current
-        app = self.t("app_name")
-        if kind == SHEET:
-            return f"{self.store.display_name(key)} - {app}"
-        if kind == HELP:
-            return f"{self.t('help')} - {app}"
-        if kind == TRASHED:
-            return f"{self.store.display_name(key)} ({self.t('trash')}) - {app}"
-        return app
+    @property
+    def store(self) -> SheetStore:
+        return self.workspace.store
 
-    def _load(self, kind: str, key: str, text: str, read_only: bool, banner: str = "") -> None:
-        if self.file_watcher.files():
-            self.file_watcher.removePaths(self.file_watcher.files())
-        if self.current[0] == SHEET:
-            ed = self.editor
-            self._positions[self.current[1]] = (
-                ed.textCursor().position(),
-                ed.verticalScrollBar().value(),
-            )
-        self.current = (kind, key)
-        sheet = self._docs.get(key) if kind == SHEET else None
-        if sheet is not None:
-            doc = sheet.doc
-            assert sheet is self._sheet or sheet_text(doc) == sheet.editor_text, key
-            if text != sheet.disk_text:  # changed on disk while another sheet was open
+    @property
+    def _active(self) -> Document | None:
+        return self.workspace.active
+
+    @property
+    def current(self) -> tuple[str, str]:
+        return self._active.identity if self._active else ("", "")
+
+    def _title(self) -> str:
+        app = self.t("app_name")
+        return f"{title(self._active, self.workspace, self.t)} - {app}" if self._active else app
+
+    def _remember_position(self) -> None:
+        if self._active:
+            self._active.position = self.editor.textCursor().position()
+            self._active.scroll = self.editor.verticalScrollBar().value()
+
+    def _session_failed(self, exc: OSError | UnicodeError) -> None:
+        self.session_error.setText(str(exc))
+        self.session_error.show()
+        self.show_message(str(exc), 5000)
+
+    def _save_session(self) -> bool:
+        self._session_timer.stop()
+        self._remember_position()
+        try:
+            self.session.save(self.workspace, self.sidebar.expanded, closing=self._closing)
+        except OSError as exc:
+            self._session_failed(exc)
+            return False
+        self.session_error.setVisible(self.session.read_error is not None)
+        return True
+
+    def _render_tabs(self) -> None:
+        self.tabs.render(self.workspace)
+        self.setWindowTitle(self._title())
+        for item in self._views.keys() - set(self.workspace.documents):
+            if self._views[item] is not self.editor.document():
+                self._views.pop(item).deleteLater()
+        self._session_timer.start()
+
+    def _move_tab(self, start: int, end: int) -> None:
+        self.workspace.move_tab(start, end)
+        self._session_timer.start()
+
+    def _keep_tab(self, index: int) -> None:
+        if index >= 0 and (doc := self.tabs.tabData(index)).preview:
+            doc.preview = False
+            self.tabs.refresh(index, doc, self.workspace)
+            self._session_timer.start()
+
+    def _select_tab(self, index: int) -> None:
+        doc = self.tabs.tabData(index)
+        if doc and doc is not self._active and not self._activate(doc):
+            self.tabs.render(self.workspace)
+        self.editor.setFocus()
+
+    def _step_tab(self, step: int) -> None:
+        if self.tabs.count():
+            self.tabs.setCurrentIndex((self.tabs.currentIndex() + step) % self.tabs.count())
+
+    def _vim_tab(self, forward: bool, count: int | None) -> None:
+        if not forward:
+            self._step_tab(-(count or 1))
+        elif count is None:
+            self._step_tab(1)
+        elif count <= self.tabs.count():
+            self.tabs.setCurrentIndex(count - 1)
+
+    def _read_tab(self, doc: Document) -> str | None:
+        if doc.kind == HELP:
+            try:
+                return read_help(self.settings.language, self.settings.number_style)
+            except OSError:
+                return ""
+        try:
+            return self.workspace.read(doc)
+        except FileNotFoundError:
+            if doc.kind == EXTERNAL and doc in self._views:
+                return None
+            raise
+
+    def _activate(
+        self,
+        doc: Document,
+        *,
+        keep: bool = False,
+        history_index: int | None = None,
+        closing_current: bool = False,
+    ) -> bool:
+        if not closing_current and not self.save_current():
+            self.sidebar.select(*self.current)
+            return False
+        try:
+            text = self._read_tab(doc)
+        except NotRegularFile as exc:
+            self.show_message(self.t("not_regular_file", path=exc), 5000)
+            return False
+        except (OSError, UnicodeDecodeError) as exc:
+            if closing_current:
+                return False
+            if doc.kind == TRASHED:
+                message = self.t(
+                    "trash_preview_failed", name=self.store.display_name(doc.key), error=exc
+                )
+                QMessageBox.warning(self, self.t("trash"), message)
+            else:
+                QMessageBox.warning(self, self.t("app_name"), str(exc))
+            self.sidebar.select(*self.current)
+            return False
+        if keep:
+            doc.preview = False
+        self._load(doc, text, history_index=history_index)
+        return True
+
+    def _load(self, tab: Document, text: str | None, *, history_index: int | None = None) -> None:
+        if watched := self.file_watcher.files():
+            self.file_watcher.removePaths(watched)
+        self._remember_position()
+        with QSignalBlocker(self.editor):
+            doc = self._views.get(tab)
+            if doc is None:
+                doc = self._views[tab] = self.editor.new_document(text or "", self)
+            elif tab.kind != NOTE and text is not None and text != tab.disk_text:
                 self.editor.replace_document_text(doc, text)
-        else:
-            doc = self.editor.new_document(text, self)
-            if kind == SHEET:
-                sheet = self._docs[key] = _OpenSheet(doc, text, sheet_text(doc))
-        self._sheet = sheet
-        loose, self._loose_doc = self._loose_doc, (None if kind == SHEET else doc)
-        self.editor.blockSignals(True)
-        self.editor.show_document(doc)
-        position, scroll = self._positions.get(key, (0, 0)) if kind == SHEET else (0, 0)
-        cursor = self.editor.textCursor()
-        cursor.setPosition(min(position, doc.characterCount() - 1))
-        self.editor.setTextCursor(cursor)
-        self.editor.blockSignals(False)
-        self.editor.verticalScrollBar().setValue(scroll)
-        if loose is not None and loose is not doc:
-            loose.deleteLater()
+            self.workspace.activate(tab, history_index=history_index)
+            self.editor.show_document(doc)
+            cursor = self.editor.textCursor()
+            cursor.setPosition(min(tab.position, doc.characterCount() - 1))
+            self.editor.setTextCursor(cursor)
+        self.editor.verticalScrollBar().setValue(tab.scroll)
         self.editor.recalculate()
         self.find_bar.sheet_changed()
-        self.vim_command_bar.hide()
-        self.editor.setReadOnly(read_only)
+        if self.vim_command_bar:
+            self.vim_command_bar.hide()
         self.editor.vim_reset()
         self.editor._cursor_moved()
-        self._dirty = False
-        self._clear_save_conflict()
-        self.banner.setText(banner)
-        self.banner.setVisible(bool(banner))
-        self.sidebar.select(kind, key)
-        self.setWindowTitle(self._title())
+        if tab.kind in FILES:
+            self._mark_synced(text)
+            self._watch_sheet_file()
+        else:
+            self._dirty = False
+            self._clear_save_conflict()
+            tab.disk_text = text if tab.kind != NOTE else None
+            self._set_banner({HELP: "read_only_help", TRASHED: "read_only_trash"}.get(tab.kind))
+        if tab.kind in (NOTE, EXTERNAL):
+            self.sidebar.clear_current()
+        else:
+            self.sidebar.select(*tab.identity)
+        if tab.kind == SHEET and self.settings.last_sheet != tab.key:
+            self.settings.last_sheet = tab.key
+            self.settings.save()
+        self._render_tabs()
 
-    def open_sheet(self, rel: str, focus: bool = False) -> None:
+    def _set_banner(self, key: str | None) -> None:
+        self.editor.setReadOnly(bool(key))
+        self.banner.setText(self.t(key) if key else "")
+        self.banner.setVisible(bool(key))
+
+    def new_note(self, directory: str | None = None) -> None:
         if not self.save_current():
             return
+        if directory is None:
+            directory = self.sidebar.current_directory()
+            if self._active and self._active.kind == NOTE and not directory:
+                directory = self._active.directory
+        self._load(self.workspace.new_note(directory), "")
+        self.editor.setFocus()
+
+    def open_paths(self, paths: list[str]) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        if modal := QApplication.activeModalWidget():
+            modal.raise_()
+            modal.activateWindow()
+            if paths:
+                modal.finished.connect(
+                    lambda: QTimer.singleShot(0, self, lambda: self.open_paths(paths))
+                )
+            return
+        for path in paths:
+            self.open_path(Path(path))
+
+    def open_path(self, path: Path) -> None:
         try:
-            text = self.store.read(rel)
-        except (OSError, UnicodeDecodeError) as exc:
+            doc = self.workspace.open_path(path)
+        except OSError as exc:
             QMessageBox.warning(self, self.t("app_name"), str(exc))
             return
-        self._open_saved_sheet(rel, text, focus)
+        self._activate(doc, keep=True)
+        self.editor.setFocus()
 
-    def _open_saved_sheet(self, rel: str, text: str, focus: bool = False) -> None:
-        self._load(SHEET, rel, text, read_only=False)
-        index = self._sheet_history_index
-        if index < 0 or self._sheet_history[index] != rel:
-            self._sheet_history[index + 1 :] = [rel]
-            self._sheet_history_index = index + 1
-        self._mark_synced(text)
-        self._watch_sheet_file(rel)
-        if self.settings.last_sheet != rel:
-            self.settings.last_sheet = rel
-            self.settings.save()
-        if focus:
+    def open_sheet(self, rel: str, focus: bool = False, *, preview: bool = False) -> None:
+        try:
+            doc = self.workspace.sheet(rel, preview=preview)
+        except OSError as exc:
+            QMessageBox.warning(self, self.t("app_name"), str(exc))
+            return
+        if self._activate(doc, keep=not preview) and focus:
             self.editor.setFocus()
 
     def _jump_sheet_history(self, forward: bool) -> None:
-        current_index = self._sheet_history_index
-        if forward:
-            entries = range(current_index + 1, len(self._sheet_history))
-        else:
-            start = current_index - 1 if self.current[0] == SHEET else current_index
-            entries = range(start, -1, -1)
-        for index in entries:
-            rel = self._sheet_history[index]
-            if self.current == (SHEET, rel):
+        for index, rel in self.workspace.history_entries(forward):
+            if not self.store.path(rel).is_file():
                 continue
-            try:
-                text = self.store.read(rel)
-            except FileNotFoundError:
-                continue
-            except (OSError, UnicodeDecodeError) as exc:
-                QMessageBox.warning(self, self.t("app_name"), str(exc))
-                return
-            if self.save_current():
-                self._sheet_history_index = index
-                self._open_saved_sheet(rel, text, focus=True)
+            doc = self.workspace.sheet(rel)
+            if self._activate(doc, keep=True, history_index=index):
+                self.editor.setFocus()
             return
 
     def open_help(self) -> None:
-        if not self.save_current():
-            return
-        try:
-            text = read_help(self.settings.language, self.settings.number_style)
-        except OSError:
-            text = ""
-        self._load(HELP, "", text, read_only=True, banner=self.t("read_only_help"))
+        self._activate(self.workspace.help_sheet())
 
     def open_trashed(self, name: str) -> None:
-        if not self.save_current():
-            return
-        try:
-            text = self.store.read_trashed(name)
-        except (OSError, UnicodeDecodeError) as exc:
-            QMessageBox.warning(
-                self,
-                self.t("trash"),
-                self.t("trash_preview_failed", name=self.store.display_name(name), error=exc),
-            )
-            self.sidebar.select(*self.current)
-            return
-        self._load(TRASHED, name, text, read_only=True, banner=self.t("read_only_trash"))
+        self._activate(self.workspace.trashed_sheet(name))
 
     def _text_changed(self) -> None:
-        if self.current[0] == SHEET and not self.editor.isReadOnly():
+        tab = self._active
+        if tab is None:
+            return
+        if tab.kind in FILES:
+            if tab.preview:
+                if sheet_text(self.editor.document()) == tab.editor_text:
+                    return
+                self._keep_tab(self.tabs.currentIndex())
             self._dirty = True
             self._save_timer.start()
+        elif tab.kind == NOTE:
+            tab.note = sheet_text(self.editor.document())
+            self.tabs.refresh(self.workspace.documents.index(tab), tab, self.workspace)
+            self.setWindowTitle(self._title())
+            self._session_timer.start()
+
+    def _save_explicit(self) -> bool:
+        tab = self._active
+        if not tab or tab.kind != NOTE:
+            return self.save_current(feedback=True)
+        name = ""
+        try:
+            if not tab.target:
+                directory = self.workspace.note_directory(tab.directory)
+                prompt = self.t("save_in", directory=directory or self.store.root.name)
+                name, ok = self._ask_text(prompt, self.t("untitled"))
+                if not ok or not name.strip():
+                    return False
+            self.workspace.save_note(tab, name)
+        except OSError as exc:
+            QMessageBox.warning(self, self.t("app_name"), str(exc))
+            return False
+        self._load(tab, tab.disk_text)
+        self.editor.setFocus()
+        if self._save_session():
+            self.show_message(self.t("saved"), 2000)
+        return True
+
+    def _ask_save_note(self, tab: Document) -> QMessageBox.ButtonRole:
+        buttons = QMessageBox.StandardButton
+        question = QMessageBox(self)
+        question.setOption(QMessageBox.Option.DontUseNativeDialog)
+        question.setIcon(QMessageBox.Icon.Question)
+        question.setWindowTitle(self.t("close_tab"))
+        question.setTextFormat(Qt.TextFormat.PlainText)
+        question.setText(self.t("save_note", name=title(tab, self.workspace, self.t)))
+        question.setStandardButtons(buttons.Save | buttons.Cancel)
+        question.setDefaultButton(buttons.Save)
+        question.addButton(self.t("discard"), QMessageBox.ButtonRole.DestructiveRole)
+        for button in question.buttons():
+            button.setMinimumWidth(button.sizeHint().width())
+        question.exec()
+        answer = question.buttonRole(question.clickedButton())
+        question.deleteLater()
+        return answer
+
+    def _activate_neighbor(self, tab: Document) -> bool:
+        if not self.save_current():
+            return False
+        for neighbor in self.workspace.neighbors(tab):
+            if self._activate(neighbor, closing_current=True):
+                return True
+            if neighbor.kind in FILES and not self.workspace.path(neighbor).is_file():
+                self.workspace.remove(neighbor)
+        self.open_help()
+        return self._active is not tab
+
+    def close_tab(self, index: int) -> None:
+        tab = self.tabs.tabData(index)
+        if tab is None:
+            return
+        if tab.kind == NOTE and tab.note:
+            answer = self._ask_save_note(tab)
+            if answer == QMessageBox.ButtonRole.AcceptRole:
+                self.tabs.setCurrentIndex(index)
+                if self._active is not tab or not self._save_explicit():
+                    return
+            elif answer != QMessageBox.ButtonRole.DestructiveRole:
+                return
+        if len(self.workspace.documents) == 1:
+            self._closing = tab
+            try:
+                self.close()
+            finally:
+                self._closing = None
+            return
+        if tab is self._active and not self._activate_neighbor(tab):
+            return
+        self.workspace.remove(tab)
+        self._render_tabs()
+        self._save_session()
 
     def save_current(self, *, feedback: bool = False) -> bool:
         self._save_timer.stop()
-        return self._sync_sheet(_SheetSync.SAVE, feedback=feedback)
+        return self._sync_sheet(Action.SAVE, feedback=feedback)
 
     def _vim_save(self, args: str, *, close: bool) -> None:
         if args:
             self.show_message(self.t("vim_no_arguments"), 5000)
             return
-        can_close = self.save_current(feedback=not close)
-        if close and can_close:
-            self.close()
+        if self._save_explicit() and close:
+            self.close_tab(self.tabs.currentIndex())
 
     def _vim_quit(self, args: str) -> None:
         if args:
             self.show_message(self.t("vim_no_arguments"), 5000)
         else:
-            self.close()
+            self.close_tab(self.tabs.currentIndex())
 
-    def _sync_sheet(self, action: _SheetSync, *, feedback: bool = False) -> bool:
-        """Sync the open sheet with its file. Return True when the sheet can be closed.
-
-        Edited means the editor differs from its last saved editor text. Changed means the
-        file differs from its last saved file text.
-
-        If the file already holds exactly what saving would write, record it as synced and
-        keep the editor's undo history. The table covers the other cases.
-
-        | Edited | File    | Action                                                       |
-        |--------|---------|--------------------------------------------------------------|
-        | no     | same    | nothing                                                      |
-        | yes    | same    | SAVE writes, checking the file again first. WATCH leaves the |
-        |        |         | edits for autosave.                                          |
-        | no     | changed | reload                                                       |
-        | yes    | changed | the conflict bar                                             |
-        | no     | missing | nothing                                                      |
-        | yes    | missing | the conflict bar with only Save a copy                       |
-
-        The same text in another form, such as with a BOM, can raise a conflict. RELOAD
-        clears undo when it replaces the editor text. OVERWRITE checks the file against the
-        version offered in the conflict bar.
-        """
-        sheet = self._sheet
-        if sheet is None:
+    def _sync_sheet(self, action: Action, *, feedback: bool = False) -> bool:
+        sheet = self._active
+        if not sheet or sheet.kind not in FILES:
             return True
-        rel = self.current[1]
-        text = sheet_text(sheet.doc)
-        edited = text != sheet.editor_text
-        self._dirty = edited
+        text = sheet_text(self.editor.document())
+        self._dirty = text != sheet.editor_text
         try:
-            disk_text = self.store.read(rel)
+            disk = self.workspace.read(sheet)
         except (FileNotFoundError, UnicodeDecodeError) as exc:
-            if feedback and not edited:
+            if feedback and not self._dirty:
                 self.show_message(str(exc), 5000)
-            disk_text = None
+            disk = None
         except OSError as exc:
-            if (edited and action is not _SheetSync.WATCH) or feedback:
+            if self._dirty:
+                self._save_failed(exc)
+            elif feedback:
                 self.show_message(str(exc), 5000)
-            return not edited
-        self._watch_sheet_file(rel)
-        changed_on_disk = disk_text != sheet.disk_text
-
-        # Nothing to save or reload when the file already holds the editor's text, or
-        # when nothing was typed and the file is unchanged or gone.
-        if disk_text == sheet_file_text(text) or (
-            not edited and (disk_text is None or not changed_on_disk)
-        ):
-            self._mark_synced(disk_text)
-            if feedback and disk_text is not None:
-                self.show_message(self.t("saved"), 2000)
+            return not self._dirty
+        self._watch_sheet_file()
+        decision = decide(sheet, text, disk, action, self._sheet_conflict)
+        if decision == Decision.SYNCED:
+            self._mark_synced(disk)
+        elif decision == Decision.WRITE:
+            if not self._write_sheet(sheet, text, disk):
+                return False
+        elif decision == Decision.RELOAD:
+            self._reload_sheet(sheet.key, disk)
             return True
-        if action is _SheetSync.OVERWRITE:
-            conflict = self._sheet_conflict
-            if conflict is not None and conflict.disk_text is not None:
-                if disk_text == conflict.disk_text:
-                    return self._write_sheet(rel, text, conflict.disk_text)
-                self._refresh_save_conflict(disk_text)
+        elif decision == Decision.CONFLICT:
+            self._show_save_conflict(disk)
             return False
-        if disk_text is not None and (not edited or action is _SheetSync.RELOAD):
-            self._reload_sheet(rel, disk_text)
-            return True
-        if disk_text is None or changed_on_disk:
-            self._show_save_conflict(disk_text)
+        elif decision == Decision.CHANGED_AGAIN:
+            self._refresh_save_conflict(disk)
             return False
+        else:
+            if self._sheet_conflict:
+                self._clear_save_conflict()
+                self._save_timer.start()
+            return False
+        if feedback and disk is not None:
+            self.show_message(self.t("saved"), 2000)
+        return True
 
-        was_conflicted = self._sheet_conflict is not None
-        self._clear_save_conflict()
-        if action is _SheetSync.SAVE:
-            saved = self._write_sheet(rel, text, disk_text)
-            if saved and feedback:
-                self.show_message(self.t("saved"), 2000)
-            return saved
-        if was_conflicted:
-            self._save_timer.start()
-        return False
+    def _save_failed(self, exc: OSError) -> None:
+        self._sheet_conflict = Conflict(None, str(exc))
+        self._show_save_conflict(None)
+        self.show_message(str(exc), 5000)
 
-    def _write_sheet(self, rel: str, text: str, expected_text: str) -> bool:
-        file_text = sheet_file_text(text)
+    def _write_sheet(self, sheet: Document, text: str, expected_text: str) -> bool:
+        file_text = sheet.file_text(text, expected_text)
         try:
-            self.store.write(rel, text, expected_text=expected_text)
+            self.workspace.write(sheet, text, expected_text)
         except SheetChangedError as exc:
             if exc.disk_text != file_text:
                 self._refresh_save_conflict(exc.disk_text)
                 return False
         except OSError as exc:
-            log.exception("could not save sheet %s", rel)
-            self.show_message(str(exc), 5000)
+            log.exception("could not save sheet %s", sheet.key)
+            self._save_failed(exc)
             return False
         self._mark_synced(file_text)
-        self._watch_sheet_file(rel)
+        self._watch_sheet_file()
         return True
 
     def _mark_synced(self, disk_text: str | None) -> None:
         """Record the current file and editor text as the saved versions."""
-        sheet = self._sheet
-        assert sheet is not None, "only a sheet syncs with its file"
+        sheet = self._active
+        assert sheet and sheet.kind in FILES
         sheet.disk_text = disk_text
-        sheet.editor_text = sheet_text(sheet.doc)
+        sheet.editor_text = sheet_text(self.editor.document())
+        try:
+            protected = disk_text is not None and not writable(self.workspace.path(sheet))
+        except OSError:
+            protected = True
+        self._set_banner("read_only_file" if protected else None)
         self._save_timer.stop()
         self._dirty = False
         self._clear_save_conflict()
 
-    def _watch_sheet_file(self, rel: str) -> None:
-        path = self.store.path(rel)
-        if str(path) not in self.file_watcher.files() and path.is_file():
+    def _watch_sheet_file(self) -> None:
+        path = self.workspace.path(self._active)
+        watched = self.file_watcher.files()
+        stale = [name for name in watched if name != str(path)]
+        if stale:
+            self.file_watcher.removePaths(stale)
+        if str(path) not in watched and path.is_file():
             self.file_watcher.addPath(str(path))
 
     def _clear_save_conflict(self) -> None:
@@ -1291,7 +1462,10 @@ class MainWindow(QMainWindow):
     def _update_save_conflict_notice(self) -> None:
         conflict = self._sheet_conflict
         readable = conflict is not None and conflict.disk_text is not None
-        self.conflict_text.setText(self.t("save_conflict" if readable else "save_copy_only"))
+        message = self.t("save_conflict" if readable else "save_copy_only")
+        if conflict and conflict.error:
+            message = self.t("save_failed", error=conflict.error)
+        self.conflict_text.setText(message)
         self.reload_from_disk_button.setVisible(readable)
         self.overwrite_button.setVisible(readable)
 
@@ -1299,7 +1473,7 @@ class MainWindow(QMainWindow):
         previous = self._sheet_conflict
         # Keep the disk version offered for overwrite until the user confirms it.
         if previous is None or refresh or (previous.disk_text is None) != (disk_text is None):
-            self._sheet_conflict = _SheetConflict(disk_text)
+            self._sheet_conflict = Conflict(disk_text)
         self._save_timer.stop()
         self._update_save_conflict_notice()
         self.conflict_notice.show()
@@ -1310,32 +1484,31 @@ class MainWindow(QMainWindow):
 
     def _save_conflict_copy(self) -> None:
         kind, rel = self.current
-        if kind != SHEET or not self._dirty:
+        if kind not in FILES or not self._dirty:
             return
-        directory = rel.rpartition("/")[0]
-        name = self.t("recovered_sheet", name=self.store.display_name(rel))
+        name = self.t("recovered_sheet", name=Path(rel).stem)
         text = sheet_text(self.editor.document())
         try:
-            copy = self.store.create_sheet(directory, name, text)
+            self.workspace.save_copy(self._active, name, text)
         except OSError as exc:
             QMessageBox.warning(self, self.t("save_copy"), str(exc))
             return
         self._save_timer.stop()
-        # the edits now belong to the copy, so the original opens from its file next time
-        self._forget_documents(lambda key: key == rel)
-        self._open_saved_sheet(copy, sheet_file_text(text), focus=True)
+        self._load(self._active, self._active.disk_text)
+        self.editor.setFocus()
 
     def _file_changed(self, path: str) -> None:
-        kind, rel = self.current
-        if kind == SHEET and str(self.store.path(rel)) == path:
-            self._sync_sheet(_SheetSync.WATCH)
+        if self.current[0] in FILES and str(self.workspace.path(self._active)) == path:
+            self._sync_sheet(Action.WATCH)
 
     def _reload_sheet(self, rel: str, text: str) -> None:
         editor = self.editor
         document = editor.document()
         position = editor.textCursor().position()
         scroll = editor.verticalScrollBar().value()
-        editor.replace_document_text(document, text)
+        with QSignalBlocker(editor):
+            editor.replace_document_text(document, text)
+        editor.recalculate()
         cursor = editor.textCursor()
         cursor.setPosition(min(position, document.characterCount() - 1))
         editor.setTextCursor(cursor)
@@ -1346,11 +1519,18 @@ class MainWindow(QMainWindow):
     def _sidebar_changed(self) -> None:
         kind, key = self.current
         if kind == SHEET and not self.store.path(key).exists():
-            sheets = self.store.all_sheets()
-            if sheets:
-                self.open_sheet(sheets[0])
-            else:
-                self.open_help()
+            if not self.save_current():
+                return
+            self.workspace.remove(self._active)
+            self._open_fallback()
+
+    def _open_fallback(self) -> None:
+        self.editor.setReadOnly(True)
+        sheets = self.store.all_sheets()
+        if sheets:
+            self.open_sheet(sheets[0])
+        if not self._active:
+            self.open_help()
 
     def new_sheet(self, directory: str = "") -> None:
         name, ok = self._ask_text(self.t("new_sheet"), self.t("untitled"))
@@ -1359,7 +1539,7 @@ class MainWindow(QMainWindow):
         if not self.save_current():
             return
         try:
-            rel = self.store.create_sheet(directory, name)
+            rel = self.workspace.create_sheet(directory, name)
         except OSError as exc:
             QMessageBox.warning(self, self.t("app_name"), str(exc))
             return
@@ -1370,7 +1550,7 @@ class MainWindow(QMainWindow):
         if not ok or not name.strip():
             return
         try:
-            rel = self.store.create_directory(parent, name)
+            rel = self.workspace.create_directory(parent, name)
         except OSError as exc:
             QMessageBox.warning(self, self.t("app_name"), str(exc))
             return
@@ -1411,46 +1591,47 @@ class MainWindow(QMainWindow):
         if not self.save_current():
             return
         try:
-            new_rel = self.store.rename(rel, name)
+            new_rel = self.workspace.rename(rel, name)
         except OSError as exc:
             QMessageBox.warning(self, self.t("rename"), str(exc))
             return
-        self._relocated(rel, new_rel)
+        self._relocated(new_rel)
 
-    def move_item(self, rel: str, directory: str) -> None:
-        if rel.rpartition("/")[0] == directory:
+    def move_item(
+        self, rel: str, directory: str, index: int | None = None, unpin: bool = False
+    ) -> None:
+        if rel.rpartition("/")[0] == directory and index is None and not unpin:
             return
         if not self.save_current():
             return
         is_directory = self.store.path(rel).is_dir()
         try:
-            new_rel = self.store.move(rel, directory)
+            new_rel = self.workspace.move_item(rel, directory, index, unpin=unpin)
         except OSError as exc:
             QMessageBox.warning(self, self.t("move_item"), str(exc))
             return
         if directory:
             self.sidebar.expanded.add(directory)
-        self._relocated(rel, new_rel)
-        self.sidebar.rebuild(selection=(DIRECTORY if is_directory else SHEET, new_rel))
-
-    def _relocated(self, rel: str, new_rel: str) -> None:
-        for cache in (self._docs, self._positions):
-            for old_key in [k for k in cache if _inside(k, rel)]:
-                cache[new_rel + old_key[len(rel) :]] = cache.pop(old_key)
-        self._sheet_history = [
-            new_rel + key[len(rel) :] if _inside(key, rel) else key for key in self._sheet_history
-        ]
-        kind, key = self.current
-        if kind == SHEET and _inside(key, rel):
-            self.current = (SHEET, new_rel + key[len(rel) :])
-            self.open_sheet(self.current[1])
+        selection = (DIRECTORY if is_directory else SHEET, new_rel)
+        if new_rel != rel:
+            self._relocated(new_rel, selection)
         else:
-            self.sidebar.rebuild()
+            self.sidebar.rebuild(selection=selection)
+
+    def _relocated(self, new_rel: str, selection: tuple[str, str] | None = None) -> None:
+        self._render_tabs()
+        kind, key = self.current
+        if kind == SHEET and inside(key, new_rel):
+            self.sidebar.current = self.current
+            self.settings.last_sheet = key
+            self.settings.save()
+        if kind in FILES:
+            self._watch_sheet_file()
+        self.sidebar.rebuild(selection=selection)
 
     def trash(self, rel: str) -> None:
         if not self.save_current():
             return
-        kind, key = self.current
         target = self.store.path(rel)
         neighbor = self.sidebar.directory_neighbor(rel)
         paused = []
@@ -1465,7 +1646,7 @@ class MainWindow(QMainWindow):
                 paused.append((watcher, paths))
         try:
             try:
-                self.store.trash(rel)
+                self.workspace.trash(rel)
             finally:
                 for watcher, paths in paused:
                     existing = [p for p in paths if Path(p).exists()]
@@ -1474,29 +1655,19 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, self.t("move_to_trash"), str(exc))
             return
-        self._forget_documents(lambda k: _inside(k, rel))
-        if kind == SHEET and _inside(key, rel):
-            self.current = ("", "")
-            sheets = self.store.all_sheets()
-            if sheets:
-                self.open_sheet(sheets[0])
-            else:
-                self.open_help()
+        if self._active:
+            self._render_tabs()
+        else:
+            self._open_fallback()
         self.sidebar.rebuild(selection=neighbor)
 
     def restore(self, name: str) -> None:
-        current_kind, current_name = self.current
         try:
-            rel = self.store.restore(name)
+            rel = self.workspace.restore(name)
         except OSError as exc:
             QMessageBox.warning(self, self.t("restore"), str(exc))
             return
-        if current_kind == TRASHED and current_name.startswith(name + "/"):
-            self.open_sheet(rel + current_name[len(name) :])
-        elif rel.endswith(EXT) and self.store.path(rel).is_file():
-            self.open_sheet(rel)
-        else:
-            self.sidebar.rebuild()
+        self._trash_changed(rel)
 
     def delete_forever(self, name: str) -> None:
         answer = QMessageBox.question(
@@ -1507,40 +1678,32 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
-            self.store.delete_forever(name)
+            self.workspace.delete_forever(name)
         except OSError as exc:
             QMessageBox.warning(self, self.t("delete_forever"), str(exc))
-        if self.current[0] == TRASHED and (
-            self.current[1] == name or self.current[1].startswith(name + "/")
-        ):
-            self.open_help()
-        self.sidebar.rebuild()
+            return
+        self._trash_changed()
 
     def empty_trash(self) -> None:
         answer = QMessageBox.question(self, self.t("empty_trash"), self.t("confirm_empty"))
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
-            self.store.empty_trash()
+            self.workspace.empty_trash()
         except OSError as exc:
             QMessageBox.warning(self, self.t("empty_trash"), str(exc))
-        if self.current[0] == TRASHED:
+            return
+        self._trash_changed()
+
+    def _trash_changed(self, restored: str | None = None) -> None:
+        if not self._active:
+            self.editor.setReadOnly(True)
+        self._render_tabs()
+        if restored:
+            self.open_sheet(restored)
+        if not self._active:
             self.open_help()
         self.sidebar.rebuild()
-
-    def _forget_documents(self, which) -> None:
-        """Drop kept documents (and their undo), so those sheets open from their files."""
-        for key in [k for k in self._docs if which(k)]:
-            sheet = self._docs.pop(key)
-            self._positions.pop(key, None)
-            if sheet is self._sheet:
-                self._sheet = None  # nothing to sync with now
-            if sheet.doc is self.editor.document():
-                # still on screen until the next view opens, which may fail to read
-                self._loose_doc = sheet.doc
-                self.editor.setReadOnly(True)
-            else:
-                sheet.doc.deleteLater()
 
     def show_in_directory(self, rel: str) -> None:
         path = self.store.path(rel) if rel else self.store.root
@@ -1616,7 +1779,7 @@ class MainWindow(QMainWindow):
 
     def _toggle_comment(self) -> None:
         # Vim's Visual mode makes the editor read-only while showing its selection.
-        if self.current[0] == SHEET:
+        if self.current[0] in (*FILES, NOTE):
             self.editor.toggle_comment()
 
     def _focus_search(self) -> None:
@@ -1645,7 +1808,7 @@ class MainWindow(QMainWindow):
             self._apply_spelling()
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
-        if not self.save_current():
+        if not self.save_current() or not self._save_session():
             event.ignore()
             return
         qs = open_settings()

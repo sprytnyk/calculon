@@ -408,6 +408,44 @@ def test_zoom_does_not_reapply_at_limit(window, monkeypatch, size, step) -> None
     assert not applied
 
 
+def test_file_creation_actions_use_the_selected_directory(window) -> None:
+    window.store.create_directory("", "Work")
+    window.sidebar.rebuild()
+    window.sidebar.tree.setCurrentItem(window.sidebar._find(DIRECTORY, "Work"))
+    actions = window.menuBar().actions()[0].menu().actions()
+    assert actions[:3] == [window._actions[k] for k in ("new_note", "new_sheet", "new_directory")]
+    assert actions[0].shortcut() == QKeySequence(QKeySequence.StandardKey.New)
+    assert not actions[1].shortcuts()
+    assert actions[2].shortcut() == QKeySequence("Ctrl+Shift+N")
+    actions[1].trigger()
+    assert window.current == ("sheet", "Work/Untitled.txt")
+    actions[0].trigger()
+    assert window.workspace.active.directory == "Work"
+
+
+def test_sidebar_new_note_uses_clicked_directory(window, app) -> None:
+    window.store.create_directory("", "Work")
+    window.open_sheet(window.store.create_sheet("Other", "Plans"))
+    sidebar = window.sidebar
+    sidebar.rebuild()
+    assert sidebar.current_directory() == "Other"
+
+    def choose_note():
+        menu = QApplication.activePopupWidget()
+        menu.setActiveAction(menu.actions()[0])
+        QTest.keyClick(menu, Qt.Key.Key_Return)
+
+    QTimer.singleShot(0, choose_note)
+    item = sidebar._find(DIRECTORY, "Work")
+    sidebar._menu(sidebar.tree.visualItemRect(item).center())
+    pump(app)
+    assert window.current[0] == "note"
+    assert window.workspace.active.directory == "Work"
+    window.editor.insertPlainText("text")
+    window._actions["save"].trigger()
+    assert window.store.read("Work/Untitled.txt") == "text"
+
+
 def test_new_sheet_prompts_for_name(window, monkeypatch) -> None:
     prompts = []
 
@@ -939,8 +977,9 @@ def test_line_numbers_toggle(window, app) -> None:
 
 def test_menu_icons(window) -> None:
     file_menu = window.menuBar().actions()[0].menu()
-    first = file_menu.actions()[0]
-    assert not first.icon().isNull()
+    note, sheet = [a.icon().pixmap(icons.ICON_SIZE).toImage() for a in file_menu.actions()[:2]]
+    assert not note.isNull() and not sheet.isNull()
+    assert note != sheet
     view = window.menuBar().actions()[2].menu()
     top = window._actions["always_on_top"]
     assert not top.icon().isNull()
@@ -1150,6 +1189,8 @@ def test_platform_help_shortcuts_and_spelling(
     spelling_key = "Ctrl+Alt+S" if mac else "F7"
     refresh_key = "Ctrl+R" if mac else "F5"
     keys = {
+        "next_tab": "Meta+Tab" if mac else "Ctrl+Tab",
+        "previous_tab": "Meta+Shift+Tab" if mac else "Ctrl+Shift+Tab",
         "help_sheet": help_key,
         "shortcuts": shortcuts_key,
         "toggle_spelling": spelling_key,
@@ -1184,7 +1225,7 @@ def test_platform_help_shortcuts_and_spelling(
 
 def test_shortcuts_dialog_lists_menu_and_sidebar_keys(window) -> None:
     rows = dict(ShortcutsDialog(window.menuBar(), window.t, window).rows())
-    assert rows["New Sheet"] == key_text(QKeySequence.StandardKey.New)
+    assert rows["New Note"] == key_text(QKeySequence.StandardKey.New)
     assert rows["Comment Line"] == key_text("Ctrl+/")
     assert rows["Line Numbers"] == key_text("Ctrl+Shift+L")
     assert rows["Rename"] == "F2"
@@ -1486,6 +1527,10 @@ def test_sidebar_draws_one_highlight_per_row(window, app) -> None:
     image = tree.viewport().grab().toImage()
     y = row.center().y()
     # the highlight starts at the left edge, in the indent, not only under the text
+    assert image.pixelColor(6, y) == tree.palette().alternateBase().color()
+    tree.setFocus()
+    pump(app)
+    image = tree.viewport().grab().toImage()
     assert image.pixelColor(6, y) == tree.palette().highlight().color()
 
 
@@ -3042,7 +3087,7 @@ def test_right_click_menus_show_icons_on_macos(window, app, tmp_path: Path) -> N
         window.sidebar._menu(QPoint(5, 5))
         assert len(icons_shown) == 2
         assert all(icons and all(icons) for icons in icons_shown)
-        assert not window._actions["new_sheet"].isIconVisibleInMenu()  # the menu bar still has none
+        assert not window._actions["new_note"].isIconVisibleInMenu()  # the menu bar still has none
     finally:
         app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
 

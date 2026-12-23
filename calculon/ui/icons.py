@@ -17,6 +17,7 @@ from ..paths import ARROWS, ICONS
 SOURCES = {
     "sheet": "file-text",
     "save": "floppy-disk",
+    "new_note": "note-pencil",
     "new_sheet": "file-plus",
     "directory": "folder-simple",
     "new_directory": "folder-simple-plus",
@@ -93,7 +94,7 @@ GROUPS = {
     "search": "cyan", "zoom_in": "cyan", "zoom_out": "cyan", "zoom_reset": "cyan",
     "pin": "rose", "unpin": "rose",
     "trash": "red", "empty_trash": "red", "delete_forever": "red", "quit": "red",
-    "rename": "yellow", "theme_light": "yellow",
+    "new_note": "yellow", "rename": "yellow", "theme_light": "yellow",
     "spell_add": "green",
     "theme": "indigo", "colours": "violet", "theme_dark": "indigo", "shortcuts": "indigo",
     "vim": "teal", "focus": "teal",

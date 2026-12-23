@@ -15,7 +15,7 @@ from calculon.storage import SheetStore
 from calculon.ui.editor import sheet_text
 from calculon.ui.main_window import MainWindow
 from calculon.ui.settings_dialog import SettingsDialog
-from calculon.ui.sidebar import HELP, SHEET
+from calculon.ui.sidebar import DIRECTORY, HELP, PINNED, SHEET
 
 
 @pytest.fixture
@@ -488,6 +488,72 @@ def test_deleted_open_sheet_moves_on_to_another_or_help(window: MainWindow) -> N
     assert window.current[0] == HELP
 
 
+def test_rename_rejects_another_open_sheet_with_different_case(
+    window, monkeypatch, warnings
+) -> None:
+    store = window.store
+    first = store.create_sheet("", "Budget", "first")
+    if store.path("budget.txt").exists():
+        pytest.skip("Requires a case-sensitive file system")
+    second = store.create_sheet("", "budget", "second")
+    window.open_sheet(second)
+    window.open_sheet(first)
+    monkeypatch.setattr(window, "_ask_text", lambda *_: ("budget", True))
+    window.rename(first)
+    assert store.read(second) == "second"
+    assert store.read(first) == "first"
+    assert window.current == (SHEET, first)
+    assert window.workspace.find(SHEET, second) is not window.workspace.active
+    assert warnings == ["budget already exists"]
+
+
+def test_drop_open_sheet_keeps_pending_edits_and_undo(window) -> None:
+    window.store.create_directory("", "Work")
+    window.sidebar.rebuild()
+    doc = window.workspace.active
+    window.editor.insertPlainText("pending")
+    window.sidebar.tree.dropped.emit((SHEET, "Sheet.txt"), (DIRECTORY, "Work"), 0)
+    assert window.current == (SHEET, "Work/Sheet.txt")
+    assert window.workspace.active is doc
+    assert window.store.read("Work/Sheet.txt") == "pending"
+    assert window.conflict_notice.isHidden()
+    assert list(map(Path, window.file_watcher.files())) == [window.store.path("Work/Sheet.txt")]
+    window.editor.undo()
+    assert window.editor.toPlainText() == ""
+
+
+def test_drop_directory_updates_inactive_sheet_and_note(window, warnings) -> None:
+    store = window.store
+    window.open_sheet(store.create_sheet("Work", "Plans", "plans"))
+    window.new_note()
+    window.editor.insertPlainText("note")
+    store.create_directory("", "Archive")
+    window.sidebar.rebuild()
+    window.sidebar.tree.dropped.emit((DIRECTORY, "Work"), (DIRECTORY, "Archive"), 0)
+    assert window.workspace.active.directory == "Archive/Work"
+    assert window.workspace.history[-1] == "Archive/Work/Plans.txt"
+    window.tabs.setCurrentIndex(1)
+    assert window.current == (SHEET, "Archive/Work/Plans.txt")
+    assert window.editor.toPlainText() == "plans"
+    assert not warnings
+
+
+def test_drop_with_conflict_keeps_pin_and_both_versions(window) -> None:
+    store = window.store
+    store.pin("Sheet.txt")
+    store.create_directory("", "Work")
+    window.sidebar.rebuild()
+    window.editor.insertPlainText("mine")
+    store.write("Sheet.txt", "theirs")
+    window.sidebar.tree.dropped.emit((PINNED, "Sheet.txt"), (DIRECTORY, "Work"), 0)
+    assert store.is_pinned("Sheet.txt")
+    assert store.read("Sheet.txt") == "theirs"
+    assert not store.path("Work/Sheet.txt").exists()
+    assert window.editor.toPlainText() == "mine"
+    assert window.conflict_notice.isVisible()
+    window.reload_from_disk_button.click()
+
+
 def test_rename_open_sheet_and_its_directory(window: MainWindow, monkeypatch) -> None:
     store = window.store
     names = iter(["Budget", "Home"])
@@ -500,7 +566,7 @@ def test_rename_open_sheet_and_its_directory(window: MainWindow, monkeypatch) ->
     window.open_sheet(plans)
     window.rename(work)
     assert window.current == (SHEET, "Home/Plans.txt")
-    assert window._sheet_history[-1] == "Home/Plans.txt"
+    assert window.workspace.history[-1] == "Home/Plans.txt"
 
 
 def test_rename_to_the_same_name_or_failing_changes_nothing(

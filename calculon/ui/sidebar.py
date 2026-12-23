@@ -39,18 +39,16 @@ from PySide6.QtWidgets import (
 
 from ..settings import open_settings
 from ..storage import TRASH_DIR, Node, SheetStore
+from ..workspace import HELP, SHEET, TRASHED
 from . import icons
 from .find_bar import search_field
 
 ROLE = Qt.ItemDataRole.UserRole
 # item kinds
 SECTION = "section"
-SHEET = "sheet"
 DIRECTORY = "directory"
 PINNED = "pinned"
-HELP = "help"
 TRASH = "trash"
-TRASHED = "trashed"
 TRASHED_DIR = "trashed_dir"
 TRASH_PATH = "trash_path"
 
@@ -68,6 +66,7 @@ class SheetTree(QTreeWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.vim_selection = False
+        self.open_item: QTreeWidgetItem | None = None
         self.setObjectName("sheetTree")
         self.setHeaderHidden(True)
         self.setMouseTracking(True)
@@ -81,11 +80,11 @@ class SheetTree(QTreeWidget):
 
     def drawRow(self, painter: QPainter, option, index) -> None:  # noqa: N802
         """One rounded highlight across the whole row, indentation included."""
-        selected = self.selectionModel().isSelected(index) and (
-            not self.vim_selection or self.hasFocus()
-        )
+        focused = self.hasFocus()
+        selected = focused and self.selectionModel().isSelected(index)
+        opened = not focused and self.itemFromIndex(index) is self.open_item
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        if selected or hovered:
+        if selected or opened or hovered:
             role = QPalette.ColorRole.Highlight if selected else QPalette.ColorRole.AlternateBase
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -122,12 +121,14 @@ class SheetTree(QTreeWidget):
 
 class Sidebar(QWidget):
     open_sheet = Signal(str)  # rel path
+    preview_sheet = Signal(str)
     open_help = Signal()
     open_trashed = Signal(str)  # name in trash
+    new_note = Signal(str)
     new_sheet = Signal(str)  # directory
     new_directory = Signal(str)  # parent directory
     rename = Signal(str)
-    move_requested = Signal(str, str)
+    move_requested = Signal(str, str, object, bool)
     trash = Signal(str)
     restore = Signal(str)
     delete_forever = Signal(str)
@@ -148,6 +149,7 @@ class Sidebar(QWidget):
         self.expanded.discard("")
         self._collapsed_sections: set[str] = set()
         self.current: tuple[str, str] | None = None  # (kind, key) of the open sheet
+        self._last_row: tuple[str, str] | None = None
         self._move_source: tuple[str, str] | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 4)
@@ -160,7 +162,7 @@ class Sidebar(QWidget):
         self.move_notice.hide()
         layout.addWidget(self.move_notice)
         self.tree = SheetTree()
-        self.tree.itemClicked.connect(self._clicked)
+        self.tree.itemClicked.connect(lambda item: self._clicked(item, preview=True))
         self.tree.itemActivated.connect(self._clicked)
         self.tree.itemExpanded.connect(lambda it: self._remember(it, True))
         self.tree.itemCollapsed.connect(lambda it: self._remember(it, False))
@@ -226,8 +228,8 @@ class Sidebar(QWidget):
 
     def set_store(self, store: SheetStore) -> None:
         self.store = store
+        self._last_row = None
         self.expanded.clear()
-        open_settings().setValue("sidebar/expanded", [])
         self.rebuild()
 
     def _read_contents(self, *, reload_meta: bool = False) -> _Contents:
@@ -421,9 +423,10 @@ class Sidebar(QWidget):
                     add_trashed(it, path, name, original)
             trash.setExpanded(TRASH_DIR in self.expanded)
             self._show_move_destinations(self.moving)
+        tree.open_item = self._find(*self.current) if self.current else None
         selected = self._find(*selected_row) if selected_row else None
-        if selected is None and self.current:
-            selected = self._find(*self.current)
+        if selected is None:
+            selected = tree.open_item
         if selected is not None:
             self._show_current(selected)
         if selection is None:
@@ -470,7 +473,25 @@ class Sidebar(QWidget):
         elif kind in (DIRECTORY, TRASH):
             key = TRASH_DIR if kind == TRASH else key
             (self.expanded.add if expanded else self.expanded.discard)(key)
-            open_settings().setValue("sidebar/expanded", sorted(self.expanded))
+
+    def clear_current(self) -> None:
+        self._last_row = self._selected() or self._last_row
+        self.current = None
+        self.tree.open_item = None
+        self.tree.setCurrentItem(None)
+        self.tree.clearSelection()
+
+    def focus_tree(self) -> None:
+        tree = self.tree
+        if tree.currentItem() is None:
+            item = self._find(*self._last_row) if self._last_row else None
+            if item is None or tree.visualItemRect(item).isEmpty():
+                item = tree.topLevelItem(0)
+                if item and item.isExpanded() and item.childCount():
+                    item = item.child(0)
+            if item and item.flags() & Qt.ItemFlag.ItemIsSelectable:
+                tree.setCurrentItem(item)
+        tree.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def select(self, kind: str, key: str) -> None:
         """Highlight the open sheet or its section heading if it is folded."""
@@ -485,6 +506,7 @@ class Sidebar(QWidget):
             self.rebuild(selection=self.current)
             return
         tree = self.tree
+        tree.open_item = item
         tree.blockSignals(True)
         self._show_current(item)
         tree.blockSignals(False)
@@ -520,16 +542,17 @@ class Sidebar(QWidget):
     def current_directory(self) -> str:
         it = self.tree.currentItem()
         data = it.data(0, ROLE) if it else None
-        if not data:
-            return ""
-        kind, key = data
+        return self._directory_for(*data) if data else ""
+
+    @staticmethod
+    def _directory_for(kind: str, key: str) -> str:
         if kind == DIRECTORY:
             return key
-        if kind in (SHEET, PINNED) and "/" in key:
-            return key.rsplit("/", 1)[0]
+        if kind in (SHEET, PINNED):
+            return key.rpartition("/")[0]
         return ""
 
-    def _clicked(self, item: QTreeWidgetItem) -> None:
+    def _clicked(self, item: QTreeWidgetItem, *, preview: bool = False) -> None:
         if self.moving:
             return
         data = item.data(0, ROLE)
@@ -537,7 +560,7 @@ class Sidebar(QWidget):
             return
         kind, key = data
         if kind in (SHEET, PINNED):
-            self.open_sheet.emit(key)
+            (self.preview_sheet if preview else self.open_sheet).emit(key)
         elif kind == HELP:
             self.open_help.emit()
         elif kind == TRASHED:
@@ -651,7 +674,7 @@ class Sidebar(QWidget):
             return
         source = self._move_source[1]
         self.cancel_move()
-        self.move_requested.emit(source, destination)
+        self.move_requested.emit(source, destination, None, False)
 
     def _trash_selected(self) -> None:
         data = self._selected()
@@ -689,9 +712,8 @@ class Sidebar(QWidget):
             actions[action] = slot
 
         if kind in (SHEET, PINNED, DIRECTORY, SECTION):
-            directory = key if kind == DIRECTORY else (key.rsplit("/", 1)[0] if "/" in key else "")
-            if kind == SECTION:
-                directory = ""
+            directory = self._directory_for(kind, key)
+            add("new_note", lambda: self.new_note.emit(directory))
             add("new_sheet", lambda: self.new_sheet.emit(directory))
             add("new_directory", lambda: self.new_directory.emit(directory))
         if kind in (SHEET, PINNED, DIRECTORY):
@@ -742,19 +764,17 @@ class Sidebar(QWidget):
                             index -= 1
                     self.store.pin(rel, index)
             elif tkind in (DIRECTORY, SECTION) and position == 0:
-                if kind == PINNED:
-                    self.store.unpin(rel)
-                self.store.move(rel, tkey if tkind == DIRECTORY else "")
+                directory = tkey if tkind == DIRECTORY else ""
+                self.move_requested.emit(rel, directory, None, kind == PINNED)
+                return
             elif tkind in (SHEET, DIRECTORY):
-                if kind == PINNED:
-                    self.store.unpin(rel)
-                directory = tkey.rsplit("/", 1)[0] if "/" in tkey else ""
-                siblings = [n.rel for n in self._siblings(directory)]
-                siblings = [s for s in siblings if s != rel]
-                index = (
-                    siblings.index(tkey) + (1 if position == 2 else 0) if tkey in siblings else None
-                )
-                self.store.move(rel, directory, index)
+                directory = tkey.rpartition("/")[0]
+                siblings = [n.rel for n in self._siblings(directory) if n.rel != rel]
+                index = siblings.index(tkey) if tkey in siblings else None
+                if index is not None and position == 2:
+                    index += 1
+                self.move_requested.emit(rel, directory, index, kind == PINNED)
+                return
             elif tkind == TRASH and kind in (SHEET, PINNED, DIRECTORY):
                 self.trash.emit(rel)
                 return
@@ -767,5 +787,5 @@ class Sidebar(QWidget):
         node = self.store.tree()
         if directory:
             for part in directory.split("/"):
-                node = next((c for c in node.children if c.is_dir and c.rel.endswith(part)), node)
+                node = next((c for c in node.children if c.is_dir and c.name == part), node)
         return node.children

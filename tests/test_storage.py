@@ -178,6 +178,16 @@ def test_directories_and_tree(tmp_path: Path) -> None:
     assert names(tree.children[0].children) == ["Budget"]
 
 
+def test_case_only_rename_of_one_sheet(tmp_path: Path) -> None:
+    store = SheetStore(tmp_path)
+    rel = store.create_sheet("", "Budget", "42")
+    store.pin(rel)
+    assert store.rename(rel, "budget") == "budget.txt"
+    assert store.all_sheets() == ["budget.txt"]
+    assert store.read("budget.txt") == "42"
+    assert store.is_pinned("budget.txt")
+
+
 def test_rename_keeps_pin(tmp_path: Path) -> None:
     store = SheetStore(tmp_path)
     rel = store.create_sheet(name="A")

@@ -1,6 +1,6 @@
 # Welcome to Calculon
 // Type anywhere. Answers appear on the right. Click an answer to copy it.
-// This sheet is read-only. Make your own with File → New Sheet (Ctrl+N).
+// This sheet is read-only. Press Ctrl+N or choose New Note in the File menu.
 // Choose a number format in Settings for both input and answers.
 
 # Basics

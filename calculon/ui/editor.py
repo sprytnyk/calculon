@@ -3,6 +3,7 @@
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -57,8 +58,6 @@ from PySide6.QtWidgets import (
     QToolTip,
     QWidget,
 )
-from side_vim import Mode, VimMode
-from side_vim.keys import key_token, map_layout
 
 from ..engine import Config, FormatOptions, RateTable, SheetResult, evaluate_sheet
 from ..engine import ukrainian as UK
@@ -73,6 +72,9 @@ from ..spelling import SpellChecker, misspelled, words
 from ..translations import tr
 from . import icons, vim
 from .theme import Theme
+
+if TYPE_CHECKING:
+    from side_vim import Mode
 
 WORD_RE = re.compile(r"[^\W\d_][\w]*$")
 LINE_NUMBER_RE = re.compile(r"(?<![\w.,])\d+$")  # "12" just before the cursor, on its own
@@ -724,6 +726,7 @@ class SheetEdit(QPlainTextEdit):
     vim_search = Signal(bool)  # / (True, forward) or ? (False)
     vim_command = Signal()
     vim_sheet_history = Signal(bool)  # Ctrl+I (forward) or Ctrl+O (back)
+    vim_tab = Signal(bool, object)
     vim_window = Signal(str)  # the key after Ctrl+W, like "h"
 
     def __init__(self, theme: Theme, parent: QWidget | None = None, *, plain_mode: bool = False):
@@ -873,6 +876,8 @@ class SheetEdit(QPlainTextEdit):
         if self.vim is None and not on:
             return
         if self.vim is None:
+            from side_vim import VimMode
+
             self.vim = VimMode(self)
             self.vim.clipboard = True
             self.vim.escape_hook = self._vim_escape
@@ -923,34 +928,56 @@ class SheetEdit(QPlainTextEdit):
             and (watched is self or watched is self._completer.popup())
             and self.vim_on()
             and isinstance(event, QKeyEvent)
+            and self._handle_vim_key(watched, event)
         ):
-            key = key_token(event)
-            if key:
-                key = map_layout(key, self.vim.layout_map)
-            if self.vim.mode is Mode.INSERT and key in ("<C-u>", "<C-w>"):
-                event.accept()
-                if event_type == QEvent.Type.KeyPress:
-                    self._delete_vim_insert(word=key == "<C-w>")
-                return True
-            if watched is self and self.vim.mode is Mode.NORMAL and not self._vim_pending:
-                if key in ("<C-o>", "<C-i>"):
-                    event.accept()
-                    if event_type == QEvent.Type.KeyPress:
-                        self.vim_sheet_history.emit(key == "<C-i>")
-                    return True
-                if event.text() == "K" and event_type == QEvent.Type.ShortcutOverride:
-                    # On macOS, Qt hides the tooltip before the KeyPress gets here
-                    if not event.isAutoRepeat():
-                        self._tooltip_before_k = visible_tooltip()
-                elif event.text() == "K":
-                    if not event.isAutoRepeat():
-                        before, self._tooltip_before_k = self._tooltip_before_k, None
-                        shown = visible_tooltip() if before is None else before
-                        self._k_down = event.key(), shown
-                    return True
+            return True
         return super().eventFilter(watched, event)
 
+    def _handle_vim_key(self, watched: QObject, event: QKeyEvent) -> bool:
+        from side_vim import Mode
+
+        key = vim.mapped_key(event, self.vim)
+        mode = self.vim.mode
+        pressed = event.type() == QEvent.Type.KeyPress
+        if mode is Mode.NORMAL and key == "<C-w>" and event.isAutoRepeat():
+            event.accept()
+            return True
+        if mode is Mode.INSERT and key in ("<C-u>", "<C-w>"):
+            event.accept()
+            if pressed:
+                self._delete_vim_insert(word=key == "<C-w>")
+            return True
+        if watched is not self or mode is not Mode.NORMAL:
+            return False
+        if key in ("t", "T") and re.fullmatch(r"[0-9]*g", self._vim_pending):
+            event.accept()
+            if pressed:
+                digits = self._vim_pending[:-1]
+                self.vim.normal()
+                self.vim_tab.emit(key == "t", int(digits) if digits else None)
+            return True
+        if self._vim_pending:
+            return False
+        if key in ("<C-o>", "<C-i>"):
+            event.accept()
+            if pressed:
+                self.vim_sheet_history.emit(key == "<C-i>")
+            return True
+        if event.text() != "K":
+            return False
+        if not event.isAutoRepeat():
+            if pressed:
+                before, self._tooltip_before_k = self._tooltip_before_k, None
+                shown = visible_tooltip() if before is None else before
+                self._k_down = event.key(), shown
+            else:
+                # On macOS, Qt hides the tooltip before the KeyPress gets here
+                self._tooltip_before_k = visible_tooltip()
+        return pressed
+
     def _vim_mode_changed(self, mode: Mode) -> None:
+        from side_vim import Mode
+
         self._clear_pending_hint_key()
         self._clear_vim_insert_start()
         if mode is Mode.INSERT:
@@ -1015,7 +1042,11 @@ class SheetEdit(QPlainTextEdit):
 
     def vim_insert(self) -> bool:
         """True when vim mode is off or in Insert mode: keys type text as usual."""
-        return not self.vim_on() or self.vim.mode is Mode.INSERT
+        if not self.vim_on():
+            return True
+        from side_vim import Mode
+
+        return self.vim.mode is Mode.INSERT
 
     def vim_reset(self) -> None:
         """Another sheet is open: start it in Normal mode, like opening a file in vim."""
@@ -1222,7 +1253,7 @@ class SheetEdit(QPlainTextEdit):
             self._rehighlight_blocks(old[0], new[0])
 
     def _cursor_moved(self) -> None:
-        if self.vim_on() and self.vim.mode is Mode.INSERT:
+        if self.vim_on() and self.vim_insert():
             self._track_vim_insert_start()
         if self._cursor_hint is not None and self.textCursor().position() != self._cursor_hint[0]:
             self.dismiss_cursor_hint()
