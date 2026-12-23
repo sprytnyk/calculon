@@ -244,6 +244,7 @@ class MainWindow(QMainWindow):
         self.editor.vim_command.connect(lambda: self._open_vim_command(self.editor))
         self.editor.vim_sheet_history.connect(self._jump_sheet_history)
         self.editor.vim_tab.connect(self._vim_tab)
+        self.editor.vim_indent.connect(self._indent_selection)
         # vim mode's Ctrl+W h/l between the sheet list, the sheet and its answers
         self.pane_keys = PaneKeys(self.sidebar, self.editor, self)
         self.pane_keys.command_requested.connect(self._open_vim_command)
@@ -1776,6 +1777,10 @@ class MainWindow(QMainWindow):
         if self.settings.language == "uk":
             return f"{dt.day} {MONTHS_UK[dt.month - 1]} {dt.year}, {time}"
         return f"{dt.day} {MONTHS_EN[dt.month - 1][:3]} {dt.year}, {time}"
+
+    def _indent_selection(self, right: bool) -> None:
+        if self.current[0] in (*FILES, NOTE):
+            self.editor.indent_selection(right)
 
     def _toggle_comment(self) -> None:
         # Vim's Visual mode makes the editor read-only while showing its selection.

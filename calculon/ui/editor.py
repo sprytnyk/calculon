@@ -728,6 +728,7 @@ class SheetEdit(QPlainTextEdit):
     vim_sheet_history = Signal(bool)  # Ctrl+I (forward) or Ctrl+O (back)
     vim_tab = Signal(bool, object)
     vim_window = Signal(str)  # the key after Ctrl+W, like "h"
+    vim_indent = Signal(bool)
 
     def __init__(self, theme: Theme, parent: QWidget | None = None, *, plain_mode: bool = False):
         super().__init__(parent)
@@ -941,6 +942,17 @@ class SheetEdit(QPlainTextEdit):
         pressed = event.type() == QEvent.Type.KeyPress
         if mode is Mode.NORMAL and key == "<C-w>" and event.isAutoRepeat():
             event.accept()
+            return True
+        if event.modifiers() == Qt.KeyboardModifier.ShiftModifier:
+            if event.key() in (Qt.Key.Key_Comma, Qt.Key.Key_Less):
+                key = "<"
+            elif event.key() in (Qt.Key.Key_Period, Qt.Key.Key_Greater):
+                key = ">"
+        visual = mode in (Mode.VISUAL, Mode.VISUAL_LINE)
+        if visual and not self._vim_pending and key in ("<", ">"):
+            event.accept()
+            if pressed:
+                self.vim_indent.emit(key == ">")
             return True
         if mode is Mode.INSERT and key in ("<C-u>", "<C-w>"):
             event.accept()
@@ -1275,6 +1287,35 @@ class SheetEdit(QPlainTextEdit):
         self.results.update()
         if hasattr(self, "gutter"):
             self.gutter.update()
+
+    def indent_selection(self, right: bool) -> None:
+        from side_vim import Mode
+
+        selection = self.textCursor()
+        doc = self.document()
+        first = doc.findBlock(selection.selectionStart())
+        last = doc.findBlock(selection.selectionEnd())
+        backward = selection.position() < selection.anchor()
+        edit = QTextCursor(doc)
+        edit.beginEditBlock()
+        block = first
+        while block.isValid() and block.blockNumber() <= last.blockNumber():
+            text = block.text()
+            edit.setPosition(block.position())
+            if right and text:
+                edit.insertText("    ")
+            elif not right:
+                width = 1 if text.startswith("\t") else len(text) - len(text.lstrip(" "))
+                edit.setPosition(block.position() + min(4, width), QTextCursor.MoveMode.KeepAnchor)
+                edit.removeSelectedText()
+            block = block.next()
+        if self.vim.mode is Mode.VISUAL_LINE:
+            start = first.position()
+            end = last.position() + last.length() - 1
+            selection.setPosition(end if backward else start)
+            selection.setPosition(start if backward else end, QTextCursor.MoveMode.KeepAnchor)
+            self.setTextCursor(selection)
+        edit.endEditBlock()
 
     def toggle_comment(self) -> None:
         cur = self.textCursor()

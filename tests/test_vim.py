@@ -1577,6 +1577,23 @@ def test_focus_mode_key_gets_past_vim(vim) -> None:
     assert not vim.menuBar().isHidden()
 
 
+@pytest.mark.parametrize("selection", ["Vj", "vj", "jVk"])
+def test_visual_shift_repeats_and_undoes_one_step(vim, selection):
+    ed = vim.editor
+    QTest.keyClicks(ed, selection)
+    mode = ed.vim.mode
+    QTest.keyClicks(ed, ">>")
+    assert ed.toPlainText() == "        rent = $900\n        food = $300\nrent + food"
+    assert ed.vim.mode == mode
+    QTest.keyClicks(ed, "<")
+    assert ed.toPlainText() == "    rent = $900\n    food = $300\nrent + food"
+    esc(ed)
+    QTest.keyClicks(ed, "u")
+    assert ed.toPlainText() == "        rent = $900\n        food = $300\nrent + food"
+    assert vim.save_current()
+    assert vim.store.read(vim.current[1]) == ed.toPlainText()
+
+
 def test_held_ctrl_w_waits_for_pane_direction(vim, app):
     ed, tree = vim.editor, vim.sidebar.tree
     for pane, key, expected in (
@@ -1617,3 +1634,16 @@ def test_vim_tab_commands(vim, monkeypatch, write):
         command(vim, ed, "q")
     assert vim.current == original
     assert vim.isVisible()
+
+
+def test_shift_punctuation_indents_and_leaves_help_unchanged(vim):
+    ed = vim.editor
+    QTest.keyClicks(ed, "Vj")
+    QTest.keyClick(ed, Qt.Key.Key_Period, Qt.KeyboardModifier.ShiftModifier)
+    assert ed.toPlainText().startswith("    rent")
+    QTest.keyClick(ed, Qt.Key.Key_Comma, Qt.KeyboardModifier.ShiftModifier)
+    assert ed.toPlainText() == TEXT
+    vim.open_help()
+    before = ed.toPlainText()
+    QTest.keyClicks(ed, "Vj>")
+    assert ed.toPlainText() == before

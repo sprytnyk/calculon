@@ -96,6 +96,7 @@ T = {
     "vim_select": "Select characters, whole lines",
     "vim_selection": "Edit the selection, swap its ends",
     "vim_search": "Search, next, previous",
+    "vim_indent": "Indent or unindent selected lines",
     "vim_save": "Save, save and close the tab, close the tab",
     "vim_unknown_command": "Unknown command: {command}",
     "vim_no_arguments": "This command does not accept arguments.",
