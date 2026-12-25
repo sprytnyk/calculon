@@ -85,7 +85,7 @@ def test_copying_sheets_recovers_notes_without_the_local_layout(workspace, tmp_p
     assert sheets == [sheet]
     assert restored.store.search("tickets") == []
     assert [node.rel for node in restored.store.tree().children] == [sheet]
-    assert (backup / ".notes" / f"{note.id}.txt").read_text() == note.note
+    assert (backup / ".notes" / f"{note.id}.txt").read_text(encoding="utf-8") == note.note
     assert session.path.parent == tmp_path / "local"
     assert not list(backup.rglob("tabs-*.json"))
     assert other.expanded is None
