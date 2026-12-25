@@ -1,5 +1,3 @@
-"""UI fixtures with an offscreen window and user directories in a temporary directory."""
-
 import os
 from pathlib import Path
 
@@ -10,6 +8,16 @@ from PySide6.QtWidgets import QApplication
 from calculon import paths, rates
 from calculon.settings import Settings, open_settings
 from calculon.ui.main_window import MainWindow
+
+
+def pytest_addoption(parser):
+    parser.addoption("--artifact", metavar="EXE", help="Also check an unpacked Calculon build")
+
+
+def pytest_ignore_collect(collection_path, config):
+    if config.getoption("artifact") is None and collection_path.name == "packaged":
+        return True
+    return None
 
 
 @pytest.fixture(scope="module")
@@ -28,7 +36,6 @@ def home(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def app(home: Path, worker_id: str):
-    # Windows keeps native settings in the registry, so isolated homes aren't enough.
     organization = "calculon-tests" if worker_id == "master" else f"calculon-tests-{worker_id}"
     QCoreApplication.setOrganizationName(organization)
     QCoreApplication.setApplicationName("Calculon")
@@ -47,8 +54,6 @@ def window_settings(app, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> QSe
 
 @pytest.fixture
 def open_window(window_settings):
-    """Return a function that opens a main window. Each window it opens is deleted
-    after the test."""
     opened: list[MainWindow] = []
 
     def start(settings: Settings | None = None, *, show: bool = True) -> MainWindow:
@@ -74,9 +79,6 @@ def window(open_window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Main
 
 
 def dispose(w: MainWindow) -> None:
-    """Close the window and delete it now. Qt only frees it once the event loop runs,
-    which tests never reach. Left alive, old windows pile up and slow every new one,
-    because each theme change repaints them all."""
     w.close()
     w.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

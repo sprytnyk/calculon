@@ -183,6 +183,19 @@ make run
 Run `make site` to refresh the website examples and colours, then `make docs` to
 preview the site. See the [Makefile](Makefile) for other targets.
 
+### Test a build
+
+After `make build`, run the executable's self-test and check the bundled
+resources against the checkout.
+
+```sh
+uv run pytest tests/packaged --artifact dist/calculon/calculon -n 0
+```
+
+Use a trusted, unpacked build. On Windows pass `dist/calculon/calculon.exe`.
+On macOS pass `dist/Calculon.app/Contents/MacOS/calculon`. Add `--artifact`
+to `uv run pytest tests` to include these checks alongside the source tests.
+
 ### How the app fits together
 
 Qt widgets in `calculon/ui` draw the window and handle input. Controllers in
