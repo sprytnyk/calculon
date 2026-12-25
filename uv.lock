@@ -64,7 +64,7 @@ requires-dist = [
     { name = "pint", specifier = ">=0.26" },
     { name = "pyside6-essentials", specifier = ">=6.12.1" },
     { name = "python-dateutil", specifier = ">=4.0" },
-    { name = "side-vim", specifier = ">=0.3.0" },
+    { name = "side-vim", specifier = ">=0.4.2" },
     { name = "tzdata", specifier = ">=2026.6" },
 ]
 
@@ -698,14 +698,14 @@ wheels = [
 
 [[package]]
 name = "side-vim"
-version = "0.3.0"
+version = "0.4.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyside6-essentials" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/99/6b/ed30302a5fa7427062280d829bf13544cd113fbb6ab9b443cbf4f1871524/side_vim-0.3.0.tar.gz", hash = "sha256:f47c235029cf2a96c7478eaa5279d1b256fd3043ed370f7ab240a9a2b5c4c7e2", size = 72956, upload-time = "2026-11-28T22:15:06.574Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/51/fe/0a3964f2936f9174f6f4600361ce6c79f11e083d998d658bf18003a5ebbc/side_vim-0.4.2.tar.gz", hash = "sha256:15aa3ed046615010b09182f5709a17fdecb0382ff202611b2b0a9fa2b2317309", size = 73188, upload-time = "2026-12-25T13:44:36.128Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e7/b9/25b0fb7dc96069351c31ce3fbb1de7ae8422f8e9f5bd7e7bd4a469393abc/side_vim-0.3.0-py3-none-any.whl", hash = "sha256:49a94267806766f4530a9918a3258df44ec7179041faa0ac042825a260fb76f6", size = 76537, upload-time = "2026-11-28T22:15:05.434Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/1b/303723c69fb2e6abdd3bd18563c7ea91704490bfffe74797eeb7149f4742/side_vim-0.4.2-py3-none-any.whl", hash = "sha256:3ff820644b357af91643e38d3b009fcb5902dc5b0ed1b27a3d1c258025eee068", size = 81173, upload-time = "2026-12-25T13:44:34.905Z" },
 ]
 
 [[package]]
