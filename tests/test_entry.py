@@ -1,6 +1,7 @@
 """GUI startup and command-line options."""
 
 import sys
+from multiprocessing import get_context
 from unittest.mock import Mock, call
 
 import pytest
@@ -42,7 +43,14 @@ def test_say_without_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
     entry.say("calculon")
 
 
-def test_second_launch_opens_paths_in_the_running_window(window, app, tmp_path, monkeypatch):
+def _run_second_instance(directory, *args):
+    paths.config_dir = lambda: directory
+    sys.modules["calculon.ui.directory_dialog"] = None
+    sys.argv = ["calculon", *args]
+    sys.exit(entry.main())
+
+
+def test_second_launch_opens_paths_in_the_running_window(window, app, tmp_path):
     server = Instance()
     directory = tmp_path / "config"
     assert server.start(directory, [])
@@ -50,19 +58,26 @@ def test_second_launch_opens_paths_in_the_running_window(window, app, tmp_path, 
     server.accept_requests()
     path = tmp_path / "two words.txt"
     path.write_text("test", encoding="utf-8")
-    monkeypatch.setattr(QtCore, "QCoreApplication", Mock())
-    monkeypatch.setattr(QtWidgets, "QApplication", Mock())
-    monkeypatch.setattr(paths, "config_dir", lambda: directory)
-    monkeypatch.setitem(sys.modules, "calculon.ui.directory_dialog", None)
-    monkeypatch.setattr(sys, "argv", ["calculon", str(path)])
-    assert entry.main() == 0
+
+    def launch(*args):
+        child = get_context("spawn").Process(target=_run_second_instance, args=(directory, *args))
+        child.start()
+        try:
+            wait_for(app, lambda: not child.is_alive())
+        finally:
+            if child.is_alive():
+                child.kill()
+            child.join()
+        assert child.exitcode == 0
+
+    launch(str(path))
     wait_for(app, lambda: window.editor.toPlainText() == "test")
     assert window.tabs.count() == 2
     window.showMinimized()
-    client = Instance()
-    assert not client.start(directory, [])
+    launch()
     wait_for(app, lambda: not window.isMinimized())
     assert window.tabs.count() == 2
     server.close()
+    client = Instance()
     assert client.start(directory, [])
     client.close()
