@@ -5,7 +5,7 @@ readme = "README.md"
 license = "MIT"
 authors = [{ name = "sprytnyk.dev" }]
 requires-python = ">=3.14.11,<3.16"
-version = "0"  # real version comes from the git tag, see scripts/write_version.py
+version = "0"
 dependencies = [
     "PySide6-Essentials>=6.12.1",
     "pint>=0.26",
@@ -39,5 +39,4 @@ pythonpath = ["."]
 addopts = "-n auto --maxprocesses 8"
 
 [tool.coverage.run]
-# Measure the tests in pytest-xdist's worker processes.
 patch = ["subprocess"]

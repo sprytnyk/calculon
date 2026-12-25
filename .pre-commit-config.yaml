@@ -1,5 +1,3 @@
-# Install once: uvx pre-commit install
-# Icons and the rates snapshot are copied in as they come, so the fixers leave them alone.
 exclude: ^assets/(icons/|rates-fallback\.json$)
 
 repos:
@@ -14,7 +12,6 @@ repos:
       - id: check-added-large-files
       - id: detect-private-key
 
-  # keep rev in step with the ruff version in uv.lock, so the hook and CI agree
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.4
     hooks:

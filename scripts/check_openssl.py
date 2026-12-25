@@ -1,5 +1,3 @@
-"""Verify the OpenSSL libraries in an unpacked release archive."""
-
 import re
 import sys
 from pathlib import Path

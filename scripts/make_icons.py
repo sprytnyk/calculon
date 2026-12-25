@@ -1,12 +1,3 @@
-"""Make assets/icon.png, icon.ico and icon.icns from assets/icon-source.png.
-
-The source is the Calculon head cut from the seeklogo vector (see
-assets/ICON-LICENSE.txt). If it is missing, the original robot artwork in
-assets/robot-icon.svg is rendered instead.
-
-Run with: QT_QPA_PLATFORM=offscreen uv run python scripts/make_icons.py
-"""
-
 import struct
 import sys
 from pathlib import Path
@@ -17,18 +8,17 @@ from PySide6.QtSvg import QSvgRenderer
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
-# macOS icon types that hold PNG data, and their sizes in pixels
 ICNS_TYPES = [
     (b"icp4", 16),
     (b"icp5", 32),
-    (b"ic11", 32),  # 16 on Retina
-    (b"ic12", 64),  # 32 on Retina
+    (b"ic11", 32),
+    (b"ic12", 64),
     (b"ic07", 128),
-    (b"ic13", 256),  # 128 on Retina
+    (b"ic13", 256),
     (b"ic08", 256),
-    (b"ic14", 512),  # 256 on Retina
+    (b"ic14", 512),
     (b"ic09", 512),
-    (b"ic10", 1024),  # 512 on Retina
+    (b"ic10", 1024),
 ]
 
 

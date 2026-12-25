@@ -1,11 +1,3 @@
-"""Write calculon/_version.py and print the version.
-
-With a tag like v1.2.3 the version is 1.2.3. Without one (manual CI runs, local
-test builds) it is 0.0.0.dev0+<git describe>, so test builds are easy to spot.
-
-Usage: python scripts/write_version.py [vX.Y.Z]
-"""
-
 import re
 import subprocess
 import sys
