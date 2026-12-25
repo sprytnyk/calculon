@@ -7,8 +7,9 @@
 [![Linux test coverage](https://codecov.io/gh/sprytnyk/calculon/branch/main/graph/badge.svg)](https://codecov.io/gh/sprytnyk/calculon)
 ![AI-assisted](https://img.shields.io/badge/AI-assisted-orange)
 
-Calculon is a notepad that calculates as you type. Write `$19 for breakfast + $22 for the Uber`
-and `$41.00` appears beside the line. Click the answer to copy it.
+Calculon is a notepad that calculates as you type.
+Type `20% off $80` and Calculon puts `$64.00` beside the line.
+Click the answer to copy it.
 
 You can mix English and Ukrainian on the same sheet.
 [See the examples](https://sprytnyk.github.io/calculon/#examples) or
