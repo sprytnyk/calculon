@@ -1,37 +1,49 @@
-"""Parse and evaluate one line.
-
-The parser is a Pratt parser that evaluates as it goes. Words it doesn't know are
-treated as plain text and skipped, which lets lines mix prose and maths:
-"$19 for breakfast + $22 for the uber" gives $41.
-"""
-
-import math
-import re
-import zoneinfo
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
-from decimal import Decimal, DecimalException
-from functools import cache
-from itertools import chain, groupby, pairwise
-from statistics import median, stdev
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from datetime import date, datetime, timedelta, tzinfo
+from decimal import Decimal
+from itertools import pairwise
 
 from . import ukrainian as UK
 from . import units as U
+from .classification import (
+    ADD_OPS,
+    AGGREGATES,
+    CONSTANTS,
+    CONVERT_WORDS,
+    DATE_RANGE_SEPARATORS,
+    DIV_OPS,
+    LIST_SEPARATORS,
+    MATH_OPERATORS,
+    MUL_OPS,
+    ROUNDERS,
+    SOFT,
+    SYMBOL_OPERATORS,
+    WEEKDAYS,
+    WORD_SCALES,
+    Context,
+    Item,
+    ParseError,
+    QuestionOperandError,
+)
+from .classification import FUNCTIONS as FUNCTIONS
+from .classification import KEYWORDS as KEYWORDS
+from .classification import VALUE_KEYWORDS as VALUE_KEYWORDS
+from .classification import VALUE_KINDS as VALUE_KINDS
+from .classification import Config as Config
+from .classification import classify as classify
+from .classification import var_key as var_key
 from .currency import KNOWN_CODES, RateTable
-from .currency import NAMES as CURRENCY_NAMES
-from .diagnostics import DiagnosticError
 from .lexer import GENERAL_SCALES, SCALES, Tok, tokenize
 from .months import MONTHS
+from .operations import _apply_fn, _apply_format, _custom_rate, _rebase_rate, _round, aggregate
 from .values import (
     ONE,
-    ZERO,
     CalcError,
     DateVal,
     Q,
     Value,
     add,
-    compatible,
     convert,
     date_diff,
     div,
@@ -42,455 +54,11 @@ from .values import (
     simplify,
 )
 
-KEYWORDS = {
-    "of", "on", "off", "in", "into", "to", "as", "cast", "per", "a", "an", "at", "for", "is",
-    "what", "plus", "minus", "times", "multiplied", "divided", "by", "mod", "remainder", "x",
-    "the", "and", "power", "percent", "percentage", "fraction", "multiplier", "sci",
-    "scientific", "hex", "hexadecimal", "binary", "bin", "octal", "oct", "decimal", "dec",
-    "today", "now", "time", "tomorrow", "yesterday", "ago", "from", "after", "before",
-    "since", "until", "till", "between", "through", "next", "last", "this", "if",
-    "total", "sum", "subtotal", "average", "avg", "mean", "median", "count", "stdev",
-    "standard", "deviation", "prev", "previous", "ans", "answer", "line", "squared", "cubed",
-    "square", "cube", "root", "sq", "cubic", "midpoint", "halfway", "with", "then",
-    "hundred", "thousand", "thousands", "million", "millions", "billion", "billions",
-    "trillion", "trillions",
-}  # fmt: skip
-WORD_SCALES = {
-    "hundred": Decimal(100),
-    "thousand": Decimal(10) ** 3,
-    "thousands": Decimal(10) ** 3,
-    "million": Decimal(10) ** 6,
-    "millions": Decimal(10) ** 6,
-    "billion": Decimal(10) ** 9,
-    "billions": Decimal(10) ** 9,
-    "trillion": Decimal(10) ** 12,
-    "trillions": Decimal(10) ** 12,
-    # Ukrainian: 5 тис., 2,5 млн, 1 млрд
-    "сто": Decimal(100),
-    "тис": Decimal(10) ** 3,
-    "тисяча": Decimal(10) ** 3,
-    "тисячі": Decimal(10) ** 3,
-    "тисяч": Decimal(10) ** 3,
-    "млн": Decimal(10) ** 6,
-    "мільйон": Decimal(10) ** 6,
-    "мільйони": Decimal(10) ** 6,
-    "мільйонів": Decimal(10) ** 6,
-    "млрд": Decimal(10) ** 9,
-    "мільярд": Decimal(10) ** 9,
-    "мільярди": Decimal(10) ** 9,
-    "мільярдів": Decimal(10) ** 9,
-}
-KEYWORDS |= set(WORD_SCALES)
-# Keywords that are skipped as plain text when they don't fit the maths around them.
-SOFT = {
-    "of", "on", "off", "in", "into", "to", "as", "per", "a", "an", "at", "for", "is", "the",
-    "and", "by", "with", "what", "from", "then", "x", "this", "next", "last", "if", "time",
-    "line", "since", "until", "till", "between", "through", "after", "before", "ago",
-}  # fmt: skip
-FLOAT_FUNCTIONS: dict[str, Callable[[float], float]] = {
-    "cbrt": lambda v: math.copysign(abs(v) ** (1 / 3), v),
-    "ln": math.log,
-    "log": math.log10,
-    "log10": math.log10,
-    "log2": math.log2,
-    "exp": math.exp,
-    "sin": math.sin,
-    "cos": math.cos,
-    "tan": math.tan,
-    "asin": math.asin,
-    "acos": math.acos,
-    "atan": math.atan,
-    "arcsin": math.asin,
-    "arccos": math.acos,
-    "arctan": math.atan,
-    "sinh": math.sinh,
-    "cosh": math.cosh,
-    "tanh": math.tanh,
-}
-FUNCTIONS = FLOAT_FUNCTIONS.keys() | {"abs", "fact", "factorial", "sqrt"}
-ROUNDERS = {"round", "floor", "ceil", "ceiling"}
-TRIG = {"sin", "cos", "tan"}
-CONSTANTS = {"pi": Decimal("3.14159265358979323846264338327950288"), "π": None, "e": None}
-CONSTANTS["π"] = CONSTANTS["pi"]
-CONSTANTS["e"] = Decimal("2.71828182845904523536028747135266250")
-WEEKDAYS = {
-    d: i
-    for i, names in enumerate(
-        [
-            ("monday", "mon"),
-            ("tuesday", "tue", "tues"),
-            ("wednesday", "wed"),
-            ("thursday", "thu", "thur", "thurs"),
-            ("friday", "fri"),
-            ("saturday", "sat"),
-            ("sunday", "sun"),
-        ]
-    )
-    for d in names
-}
-WEEKDAYS |= {
-    d: i
-    for i, names in enumerate(
-        [
-            ("понеділок", "понеділка"),
-            ("вівторок", "вівторка"),
-            ("середа", "середи", "середу"),
-            ("четвер", "четверга"),
-            ("пʼятниця", "п'ятниця", "пʼятниці", "п'ятниці", "пʼятницю", "п'ятницю"),
-            ("субота", "суботи", "суботу"),
-            ("неділя", "неділі", "неділю"),
-        ]
-    )
-    for d in names
-}
-AGGREGATES = {
-    "total": "sum",
-    "sum": "sum",
-    "subtotal": "sum",
-    "average": "avg",
-    "avg": "avg",
-    "mean": "avg",
-    "median": "median",
-    "count": "count",
-    "stdev": "stdev",
-}
-LIST_SEPARATORS = {"and", ";"}
-DATE_RANGE_SEPARATORS = {"to", "until", "till", "through", "-", "−", "–"}
 
-TZ_ALIASES = {
-    "utc": "UTC", "gmt": "Etc/GMT", "kyiv": "Europe/Kyiv", "kiev": "Europe/Kyiv",
-    "new york": "America/New_York", "nyc": "America/New_York",
-    "washington": "America/New_York", "boston": "America/New_York",
-    "los angeles": "America/Los_Angeles", "la": "America/Los_Angeles",
-    "san francisco": "America/Los_Angeles", "sf": "America/Los_Angeles",
-    "seattle": "America/Los_Angeles", "las vegas": "America/Los_Angeles",
-    "dallas": "America/Chicago", "houston": "America/Chicago", "austin": "America/Chicago",
-    "miami": "America/New_York", "atlanta": "America/New_York",
-    "beijing": "Asia/Shanghai", "delhi": "Asia/Kolkata", "new delhi": "Asia/Kolkata",
-    "mumbai": "Asia/Kolkata", "bangalore": "Asia/Kolkata", "lviv": "Europe/Kyiv",
-    "odesa": "Europe/Kyiv", "kharkiv": "Europe/Kyiv", "munich": "Europe/Berlin",
-    "barcelona": "Europe/Madrid", "milan": "Europe/Rome", "krakow": "Europe/Warsaw",
-    "est": "America/New_York", "edt": "America/New_York", "cst": "America/Chicago",
-    "cdt": "America/Chicago", "mst": "America/Denver", "mdt": "America/Denver",
-    "pst": "America/Los_Angeles", "pdt": "America/Los_Angeles", "cet": "Europe/Paris",
-    "cest": "Europe/Paris", "eet": "Europe/Kyiv", "eest": "Europe/Kyiv",
-    "bst": "Europe/London", "ist": "Asia/Kolkata", "jst": "Asia/Tokyo",
-    "aest": "Australia/Sydney", "local": "",
-}  # fmt: skip
+def _city_zone(item: Item) -> tzinfo | None:
+    from zoneinfo import ZoneInfo
 
-
-@cache
-def tz_table() -> dict[str, str]:
-    table: dict[str, str] = {}
-    for key in zoneinfo.available_timezones():
-        if "/" not in key or key.startswith(("Etc/", "SystemV/", "US/")):
-            continue
-        city = key.rsplit("/", 1)[-1].replace("_", " ").lower()
-        table.setdefault(city, key)
-    table.update(TZ_ALIASES)
-    table.update(UK.CITIES)
-    return table
-
-
-@dataclass
-class Config:
-    number_style: str = "comma_dot"
-    dollar: str = "USD"
-    now: Callable[[], datetime] = datetime.now
-
-
-@dataclass
-class Item:
-    """A classified token."""
-
-    kind: str  # num cur unit var kw fn const op date time tag city month weekday noise prev
-    key: str  # lowercased text, unit name, currency code, variable key...
-    tok: Tok
-    end_tok: Tok
-    extra: object = None
-
-    @property
-    def start(self) -> int:
-        return self.tok.start
-
-    @property
-    def end(self) -> int:
-        return self.end_tok.end
-
-
-@dataclass
-class Context:
-    """Everything a line can see: variables, earlier results, rates."""
-
-    rates: RateTable
-    config: Config = field(default_factory=Config)
-    variables: dict[str, Value] = field(default_factory=dict)
-    invalid_variables: set[str] = field(default_factory=set)
-    var_names: dict[str, str] = field(default_factory=dict)  # key -> name as typed
-    line_values: list[Value | None] = field(default_factory=list)
-    block: list[int] = field(default_factory=list)  # lines since the last total or heading
-    tags: dict[str, list[int]] = field(default_factory=dict)  # the lines with each tag
-    custom_units: set[str] = field(default_factory=set)
-
-    def set_var(self, name: str, value: Value) -> None:
-        key = var_key(name)
-        self.variables[key] = value
-        self.invalid_variables.discard(key)
-        self.var_names[key] = name.strip()
-
-    def invalidate_var(self, name: str) -> None:
-        key = var_key(name)
-        self.variables.pop(key, None)
-        self.invalid_variables.add(key)
-
-
-def var_key(name: str) -> str:
-    """How a variable is stored: "Rent  Total" and "rent total" are one variable."""
-    return " ".join(name.lower().split())
-
-
-class ParseError(DiagnosticError):
-    pass
-
-
-class QuestionOperandError(ParseError):
-    """An operand failed before the whole question was matched."""
-
-
-def classify(toks: list[Tok], ctx: Context, *, remember_units: bool = True) -> list[Item]:
-    items: list[Item] = []
-    max_var_words = 0
-    if ctx.variables or ctx.invalid_variables:
-        max_var_words = 1
-        if any(left.kind == right.kind == "WORD" for left, right in pairwise(toks)):
-            max_var_words = 1 + max(
-                key.count(" ") for key in chain(ctx.variables, ctx.invalid_variables)
-            )
-    i = 0
-    while i < len(toks):
-        t = toks[i]
-        if t.kind != "WORD":
-            items.append(_classify_symbol(t, ctx))
-            i += 1
-            continue
-        # multi-word variables, longest first
-        matched = False
-        words = []
-        j = i
-        while j < len(toks) and toks[j].kind == "WORD" and len(words) < max_var_words:
-            words.append(toks[j].text.lower())
-            j += 1
-        for size in range(len(words), 0, -1):
-            key = " ".join(words[:size])
-            if key in ctx.variables or key in ctx.invalid_variables:
-                items.append(Item("var", key, t, toks[i + size - 1]))
-                i += size
-                matched = True
-                break
-        if matched:
-            continue
-        # cities after "in"/"to"/a time/"time"/"now"
-        prev = items[-1] if items else None
-        if prev and (prev.kind == "time" or prev.key in ("in", "to", "time", "now", "into")):
-            tz = tz_table()
-            found = False
-            for size in (3, 2, 1):
-                ws = toks[i : i + size]
-                if len(ws) < size or any(w.kind != "WORD" for w in ws):
-                    continue
-                name = " ".join(w.text.lower() for w in ws)
-                if name in tz and len(name) > 1:
-                    items.append(Item("city", name, t, ws[-1], tz[name]))
-                    i += size
-                    found = True
-                    break
-            if found:
-                continue
-        # two-word units
-        if i + 1 < len(toks) and toks[i + 1].kind == "WORD":
-            pair = (t.text.lower(), toks[i + 1].text.lower())
-            if pair in U.PHRASES:
-                items.append(Item("unit", U.PHRASES[pair], t, toks[i + 1]))
-                i += 2
-                continue
-        items.append(_classify_word(t, toks, i, items))
-        i += 1
-    items = UK.apply(items)
-    units = ctx.custom_units if remember_units else ctx.custom_units.copy()
-    _mark_custom_units(items, units)
-    _mark_unknown_operands(items)
-    _mark_comment_parens(items)
-    return items
-
-
-def _mark_custom_units(items: list[Item], units: set[str]) -> None:
-    """A plain word after "/" or "per" becomes a unit for the rest of the sheet."""
-    for i, it in enumerate(items):
-        if it.kind != "noise" or not it.tok.text.isalpha() or len(it.tok.text) < 2 or not i:
-            continue
-        prev = items[i - 1]
-        if (prev.kind == "op" and prev.key == "/") or (prev.kind == "kw" and prev.key == "per"):
-            units.add(U.singular(it.tok.text))
-    if not units:
-        return
-    for it in items:
-        if it.kind == "noise" and it.tok.text.isalpha():
-            name = U.singular(it.tok.text)
-            if name in units:
-                it.kind = "unit"
-                it.key = U.CUSTOM + name
-
-
-def _classify_symbol(t: Tok, ctx: Context) -> Item:
-    if t.kind == "NUM":
-        return Item("num", t.text, t, t)
-    if t.kind == "CUR":
-        code = ctx.config.dollar if t.value == "$" else str(t.value)
-        return Item("cur", code, t, t)
-    if t.kind == "DATE":
-        return Item("date", t.text, t, t)
-    if t.kind == "TIME":
-        return Item("time", t.text, t, t)
-    if t.kind == "TAG":
-        return Item("tag", t.text[1:].lower(), t, t)
-    return Item("op", t.text, t, t)
-
-
-def _classify_word(t: Tok, toks: list[Tok], i: int, items: list[Item]) -> Item:
-    w = t.text
-    low = w.lower()
-    prev_tok = toks[i - 1] if i else None
-    prev_item = items[-1] if items else None
-    # ordinal suffix: 1st, 2nd, 23rd
-    ordinal = low in ("st", "nd", "rd", "th")
-    if ordinal and prev_tok and prev_tok.kind == "NUM" and prev_tok.end == t.start:
-        return Item("noise", low, t, t)
-    m = re.fullmatch(r"(?:line|рядок)(\d+)", low)
-    if m:
-        return Item("lineref", m.group(1), t, t)
-    # "5 ft 3 in in cm": "in" right after a number, then "in"/"to" or nothing, is inches
-    nxt = toks[i + 1] if i + 1 < len(toks) else None
-    if low in ("dec", "oct") and items and items[-1].kind == "num":
-        return Item("month", low, t, t)
-    if (
-        low == "in"
-        and items
-        and items[-1].kind == "num"
-        and (nxt is None or (nxt.kind == "WORD" and nxt.text.lower() in CONVERT_WORDS))
-    ):
-        return Item("unit", U.lookup("inch") or "inch", t, t)
-    if low in AGGREGATES or low in KEYWORDS:
-        return Item("kw", low, t, t)
-    if prev_item is not None and prev_item.kind == "kw" and prev_item.key == "as":
-        # Outside an "as" conversion, these words can name custom units.
-        if low in ("char", "символ"):
-            return Item("kw", "char", t, t)
-        if low in ("text", "текст"):
-            return Item("kw", "text", t, t)
-    if low in UK.WORDS:
-        return Item("kw", UK.WORDS[low], t, t)
-    if low in UK.FUNCTIONS:
-        return Item("fn", UK.FUNCTIONS[low], t, t)
-    if low in UK.CONSTANTS:
-        return Item("const", UK.CONSTANTS[low], t, t)
-    if low in FUNCTIONS or low in ROUNDERS:
-        return Item("fn", low, t, t)
-    if low in CONSTANTS and (low != "e" or w == "e"):
-        return Item("const", low, t, t)
-    unit = U.lookup(w)
-    if unit:
-        return Item("unit", unit, t, t)
-    if w.isupper() and len(w) == 3 and w in KNOWN_CODES:
-        return Item("cur", w, t, t)
-    if (
-        len(w) == 3
-        and w.upper() in KNOWN_CODES
-        and prev_item is not None
-        and (prev_item.kind == "num" or prev_item.key in ("in", "to", "as", "into"))
-    ):
-        return Item("cur", w.upper(), t, t)
-    if low in CURRENCY_NAMES:
-        return Item("cur", CURRENCY_NAMES[low], t, t)
-    if low in MONTHS:
-        return Item("month", low, t, t)
-    if low in WEEKDAYS:
-        return Item("weekday", low, t, t)
-    return Item("noise", low, t, t)
-
-
-def _mark_comment_parens(items: list[Item]) -> None:
-    """(for iPhone 16) is a comment: parentheses holding plain words are ignored."""
-    stack: list[int] = []
-    for idx, it in enumerate(items):
-        if it.kind == "op" and it.key == "(":
-            stack.append(idx)
-        elif it.kind == "op" and it.key == ")" and stack:
-            start = stack.pop()
-            inner = items[start + 1 : idx]
-            kinds = {x.kind for x in inner}
-            if "noise" in kinds and "unknown" not in kinds:
-                for x in items[start : idx + 1]:
-                    x.kind = "noise"
-
-
-ADD_OPS = {"+": 1, "plus": 1, "-": -1, "−": -1, "–": -1, "minus": -1}
-MUL_OPS = {"*", "×", "·", "times", "x"}
-DIV_OPS = {"/", "÷"}
-CONVERT_WORDS = {"in", "to", "into", "as"}
-SYMBOL_OPERATORS = (ADD_OPS.keys() | MUL_OPS | DIV_OPS | {"^", "**"}) - {
-    "plus",
-    "minus",
-    "times",
-    "x",
-}
-MATH_OPERATORS = SYMBOL_OPERATORS | {"plus", "minus", "times", "mod", "divided", "multiplied"}
-VALUE_KINDS = frozenset({"num", "cur", "var", "const", "lineref", "date", "time"})
-VALUE_KEYWORDS = AGGREGATES.keys() | {
-    "prev",
-    "previous",
-    "ans",
-    "answer",
-    "today",
-    "tomorrow",
-    "yesterday",
-    "now",
-}
-
-
-def _mark_unknown_operands(items: list[Item]) -> None:
-    """Keep unknown names that occupy an operand's place next to a math operator."""
-    if not any(it.kind in VALUE_KINDS or it.key in VALUE_KEYWORDS for it in items):
-        return
-    groups = groupby(
-        enumerate(items), key=lambda pair: pair[1].kind == "noise" and pair[1].tok.kind == "WORD"
-    )
-    for is_words, group in groups:
-        if not is_words:
-            continue
-        words = list(group)
-        start, first = words[0]
-        end, last = words[-1]
-        left = items[start - 1] if start else None
-        right = items[end + 1] if end + 1 < len(items) else None
-        name = " ".join(it.tok.text for _, it in words)
-        right_operand = (
-            start > 1
-            and left is not None
-            and left.kind == "op"
-            and left.key in SYMBOL_OPERATORS
-            and (right is None or right.key in SYMBOL_OPERATORS | {")", ",", ";"})
-        )
-        left_operand = (
-            right is not None
-            and right.kind == "op"
-            and right.key in SYMBOL_OPERATORS
-            and (left is None or left.key == "(")
-            and (right.key not in {"-", "–", "−"} or "_" in name)
-        )
-        if right_operand or left_operand:
-            first.kind = "unknown"
-            first.key = name
-            first.end_tok = last.end_tok
+    return ZoneInfo(str(item.extra)) if item.extra else None
 
 
 class Parser:
@@ -499,7 +67,7 @@ class Parser:
         self.pos = 0
         self.ctx = ctx
         self.rates = ctx.rates
-        self.plain: list[int] = []  # positions of soft keywords read as plain text
+        self.plain: list[int] = []
 
     def read_lines(self, lines: list[int]) -> list[Value]:
         return [v for i in lines if (v := self.ctx.line_values[i]) is not None]
@@ -522,7 +90,6 @@ class Parser:
         self.plain.append(self.pos)
         self.pos += 1
 
-    # helpers
     def peek(self, offset: int = 0) -> Item | None:
         p = self.pos + offset
         return self.items[p] if p < len(self.items) else None
@@ -544,7 +111,6 @@ class Parser:
     def done(self) -> bool:
         return self.pos >= len(self.items)
 
-    # entry
     def statement(self) -> Value:
         operand_error = None
         for pattern in PATTERNS:
@@ -557,7 +123,7 @@ class Parser:
                 continue
             except CalcError:
                 if self.done():
-                    raise  # the whole question was understood but can't be answered
+                    raise
                 continue
             except ParseError, ArithmeticError, ValueError:
                 continue
@@ -574,7 +140,6 @@ class Parser:
                 raise operand_error from exc
             raise
 
-    # Pratt core
     def expr(self, min_bp: int, stops: frozenset[str]) -> Value:
         left = self.prefix(stops)
         while True:
@@ -660,7 +225,6 @@ class Parser:
                 self.pos += 1
                 return modulo(left, self.expr(21, stops), r)
             if key in ("a", "an") and isinstance(left, Q):
-                # $24 a day -> $24/day
                 if min_bp > 20:
                     return None
                 self.pos += 1
@@ -718,7 +282,6 @@ class Parser:
                 return replace(left, mag=left.mag * WORD_SCALES[key])
             return None
         if kind == "num" and isinstance(left, Q) and left.units:
-            # 5 hours 30 minutes, 1 km 200 m
             save = self.pos
             try:
                 right = self.prefix(stops)
@@ -735,8 +298,7 @@ class Parser:
             return None
         if kind == "city" and isinstance(left, DateVal):
             self.pos += 1
-            zone = zoneinfo.ZoneInfo(str(it.extra)) if it.extra else None
-            return DateVal(left.dt.replace(tzinfo=zone), left.has_date, left.has_time)
+            return DateVal(left.dt.replace(tzinfo=_city_zone(it)), left.has_date, left.has_time)
         return None
 
     def _starts_value(self) -> bool:
@@ -752,7 +314,6 @@ class Parser:
         spaced = prev.end < it.start
         return spaced and nxt is not None and nxt.kind in ("num", "var", "const")
 
-    # prefix / primary
     def prefix(self, stops: frozenset[str]) -> Value:
         it = self.peek()
         if it is None:
@@ -783,7 +344,7 @@ class Parser:
             return self.postfix(self.read_var(key))
         if kind == "const":
             self.pos += 1
-            return self.postfix(Q(CONSTANTS[key]))  # type: ignore[arg-type]
+            return self.postfix(Q(CONSTANTS[key]))
         if kind == "lineref":
             self.pos += 1
             return self.postfix(self.line_ref(Decimal(key)))
@@ -794,7 +355,7 @@ class Parser:
             return self.postfix(self.numeric_date(it.tok))
         if kind == "time":
             self.pos += 1
-            h, m, s = it.tok.value  # type: ignore[misc]
+            h, m, s = it.tok.value
             now = self.ctx.config.now()
             return DateVal(now.replace(hour=h, minute=m, second=s, microsecond=0), False, True)
         if kind == "month":
@@ -821,7 +382,7 @@ class Parser:
             day = datetime(now.year, now.month, now.day)
             day += timedelta(days={"today": 0, "tomorrow": 1, "yesterday": -1}[key])
             return self.postfix(DateVal(day))
-        if key in ("next", "last", "this") and self.peek(1) and self.peek(1).kind == "weekday":  # type: ignore[union-attr]
+        if key in ("next", "last", "this") and self.peek(1) and self.peek(1).kind == "weekday":
             self.pos += 1
             return self.weekday_date({"next": 1, "last": -1, "this": 0}[key])
         if key in ("prev", "previous", "ans", "answer"):
@@ -831,19 +392,19 @@ class Parser:
             if prev is None:
                 raise ParseError("no previous answer")
             return self.postfix(self.read_line(prev))
-        if key == "line" and self.peek(1) and self.peek(1).kind == "num":  # type: ignore[union-attr]
+        if key == "line" and self.peek(1) and self.peek(1).kind == "num":
             self.pos += 1
             n = self.peek()
             assert n
             self.pos += 1
-            return self.postfix(self.line_ref(n.tok.value))  # type: ignore[arg-type]
+            return self.postfix(self.line_ref(n.tok.value))
         if key in AGGREGATES or (key == "standard" and self.at("deviation", offset=1)):
             return self.aggregate()
         if key == "remainder":
             self.pos += 1
             self.expect("of")
             a = self.expr(0, stops | {"divided", "by"})
-            self.take("divided")  # "остача від ділення 21 на 5" has no "divided"
+            self.take("divided")
             self.expect("by")
             return modulo(a, self.expr(21, stops), self.rates)
         if key in ("square", "cube") and self.at("root", offset=1):
@@ -864,11 +425,10 @@ class Parser:
             self.pos += 1
             unit = self.unit_expr()
             if unit is None:
-                # "a" as plain text
                 return self.expr(25, stops)
             return self.postfix(Q(ONE, unit))
         if key in SOFT:
-            self.skip_plain()  # plain text at the start of an expression
+            self.skip_plain()
             return self.prefix(stops)
         raise ParseError("unexpected {0}", key)
 
@@ -877,7 +437,7 @@ class Parser:
         assert it and it.kind == "num"
         self.pos += 1
         tok = it.tok
-        value: Decimal = tok.value  # type: ignore[assignment]
+        value: Decimal = tok.value
         q = Q(value, fmt=tok.fmt, byte_width=tok.byte_width)
         if tok.scale:
             prev = self.items[self.pos - 2] if self.pos >= 2 else None
@@ -930,7 +490,7 @@ class Parser:
         return DateVal(today + timedelta(days=diff))
 
     def numeric_date(self, tok: Tok) -> DateVal:
-        return self._make_date(*tok.value)  # type: ignore[misc]
+        return self._make_date(*tok.value)
 
     def money(self) -> Q:
         it = self.peek()
@@ -944,7 +504,7 @@ class Parser:
         else:
             inner = self.number_only()
         q = Q(inner.mag, ((U.CUR + code, 1),))
-        return self.postfix(q)  # type: ignore[return-value]
+        return self.postfix(q)
 
     def number_only(self) -> Q:
         it = self.peek()
@@ -954,7 +514,6 @@ class Parser:
             q = self.number()
             if not isinstance(q, Q) or q.units:
                 raise ParseError("expected a number")
-            # word scales: $3 million
             nxt = self.peek()
             if nxt is not None and nxt.kind == "kw" and nxt.key in WORD_SCALES:
                 self.pos += 1
@@ -974,7 +533,6 @@ class Parser:
         raise ParseError("expected a number")
 
     def postfix(self, value: Value) -> Value:
-        """Things that stick to a value: %, units, currency codes, scale words, a date's time."""
         if isinstance(value, DateVal):
             return self._date_time(value)
         while isinstance(value, Q):
@@ -1002,12 +560,11 @@ class Parser:
         return value
 
     def _money_rate(self, value: Value) -> Value:
-        """2 nights × $95/night, 2 nights × $95 per night: the rate after × is one value."""
         if not (isinstance(value, Q) and value.units and U.currency_code(value.units)):
             return value
         save = self.pos
         it = self.peek()
-        if it is not None and (it.kind == "op" and it.key in DIV_OPS or self.at("per")):
+        if it is not None and ((it.kind == "op" and it.key in DIV_OPS) or self.at("per")):
             self.pos += 1
             unit = self.unit_expr()
             if unit is not None and not self._starts_value():
@@ -1016,7 +573,6 @@ class Parser:
         return value
 
     def _date_time(self, value: DateVal) -> DateVal:
-        """Join a date and time, as in 2026-11-11 15:00 or Nov 11 at 3pm."""
         if not value.has_date or value.has_time:
             return value
         offset = 1 if self.at("at", "@", ",") else 0
@@ -1024,11 +580,10 @@ class Parser:
         if it is None or it.kind != "time":
             return value
         self.pos += offset + 1
-        h, m, s = it.tok.value  # type: ignore[misc]
+        h, m, s = it.tok.value
         return DateVal(value.dt.replace(hour=h, minute=m, second=s), True, True)
 
     def unit_expr(self, allow_currency_code: bool = False, attach: bool = False) -> U.Units | None:
-        """Parse 'km', 'km/h', 'm²', 'sq ft', '€/month', 'USD'. None if no unit here."""
         save = self.pos
         units: list[tuple[str, int]] = []
         first = self._unit_atom(allow_currency_code or attach)
@@ -1040,7 +595,7 @@ class Parser:
             it = self.peek()
             if it is None:
                 break
-            if it.kind == "op" and it.key == "/" or it.kind == "kw" and it.key == "per":
+            if (it.kind, it.key) in (("op", "/"), ("kw", "per")):
                 save2 = self.pos
                 self.pos += 1
                 atom = self._unit_atom(True)
@@ -1055,7 +610,7 @@ class Parser:
                 if isinstance(v, Decimal) and v == v.to_integral_value() and abs(v) <= 12:
                     self.pos += 2
                     a, p = units[-1]
-                    units[-1] = (a, p * int(nxt.tok.value))  # type: ignore[arg-type]
+                    units[-1] = (a, p * int(nxt.tok.value))
                     continue
             break
         return U.normalize(tuple(units))
@@ -1080,7 +635,6 @@ class Parser:
             self.pos += 1
             return [(U.CUR + it.key, 1)]
         if it.kind == "cur" and allow_currency and it.tok.kind == "CUR":
-            # "in €", "€/month" in a target
             nxt = self.peek(1)
             if nxt is None or nxt.kind != "num":
                 self.pos += 1
@@ -1093,7 +647,6 @@ class Parser:
         return None
 
     def unit_lead(self, stops: frozenset[str]) -> Value:
-        """A line starting with a unit: 'days since March 1', 'meters in 10 km', 'km m'."""
         unit = self.unit_expr()
         if unit is None:
             raise ParseError("unit")
@@ -1111,7 +664,7 @@ class Parser:
         if self.take("in"):
             value = self.expr(6, stops)
             return self._convert_to(value, unit)
-        if self.peek() is not None and self.peek().kind == "unit":  # type: ignore[union-attr]
+        if self.peek() is not None and self.peek().kind == "unit":
             other = self.unit_expr()
             assert other is not None
             return convert(Q(ONE, unit), other, self.rates)
@@ -1129,7 +682,7 @@ class Parser:
     def _diff_in(self, a: Value, b: Value, unit: U.Units) -> Q:
         if not isinstance(a, DateVal) or not isinstance(b, DateVal):
             raise ParseError("expected dates")
-        return self._convert_to(date_diff(a, b), unit)  # type: ignore[return-value]
+        return self._convert_to(date_diff(a, b), unit)
 
     def _convert_to(self, value: Value, unit: U.Units) -> Value:
         if isinstance(value, DateVal):
@@ -1138,7 +691,6 @@ class Parser:
 
     def line_ref(self, n: Decimal) -> Value:
         lines = self.ctx.line_values
-        # compare before int(): int(1e999999) takes a minute
         if n != n.to_integral_value() or not 1 <= n <= len(lines) or lines[int(n) - 1] is None:
             raise CalcError("no such line")
         return self.read_line(int(n) - 1)
@@ -1189,7 +741,6 @@ class Parser:
         return aggregate(kind, values, self.rates)
 
     def rate_apply(self, left: Value, right: Value, key: str) -> Value:
-        """'30 hours at $30/hour' multiplies; '$500 at $20/hour' divides."""
         if not isinstance(left, Q) or not isinstance(right, Q):
             raise ParseError("rates need quantities")
         if not any(p < 0 for _, p in left.units + right.units):
@@ -1210,7 +761,6 @@ class Parser:
             if unit is None or not isinstance(left, Q):
                 raise ParseError("cast to what")
             return Q(left.mag, unit)
-        # number formats and percent
         if self.take("char"):
             if not isinstance(left, Q) or left.unicode_code_point() is None:
                 raise CalcError(
@@ -1228,17 +778,15 @@ class Parser:
         it = self.peek()
         if it is None:
             raise ParseError("convert to what")
-        # time zones
         if it.kind == "city":
             if not isinstance(left, DateVal):
                 raise ParseError("only times move between time zones")
             self.pos += 1
-            zone = zoneinfo.ZoneInfo(str(it.extra)) if it.extra else None
+            zone = _city_zone(it)
             dt = left.dt if left.dt.tzinfo else left.dt.astimezone()
             moved = dt.astimezone(zone) if zone else dt.astimezone().replace(tzinfo=None)
             return DateVal(moved, left.has_date, True)
-        # "/ month", "per year": change a rate's time base
-        if it.kind == "op" and it.key == "/" or (it.kind == "kw" and it.key == "per"):
+        if (it.kind, it.key) in (("op", "/"), ("kw", "per")):
             self.pos += 1
             unit = self.unit_expr(allow_currency_code=True)
             if unit is None or not isinstance(left, Q):
@@ -1248,7 +796,6 @@ class Parser:
         if unit is not None:
             if isinstance(left, DateVal):
                 raise CalcError("can't convert a date to a unit")
-            # custom exchange rate: 50 EUR in USD at 1.05 USD/EUR
             if self.at("at", "@"):
                 self.pos += 1
                 rate = self.expr(9, stops)
@@ -1256,7 +803,6 @@ class Parser:
             if not left.units and not left.pct:
                 return Q(left.mag, unit)
             return self._convert_to(left, unit)
-        # "March 3 to May 30": a date range
         if word == "to" and isinstance(left, DateVal):
             end = self.expr(6, stops)
             if isinstance(end, DateVal):
@@ -1299,157 +845,6 @@ class Parser:
         return None
 
 
-def _apply_format(q: Q, target: str) -> Q:
-    if target == "pct":
-        return Q(q.mag, pct=True) if not q.pct else q
-    if target == "dec":
-        return Q(q.mag, q.units)
-    if target == "x":
-        return Q(q.mag, fmt="x")
-    if target == "hex" and q.fmt in ("text", "hex_bytes"):
-        return replace(q, fmt="hex_bytes")
-    return Q(q.mag, q.units, fmt=target)
-
-
-def _rebase_rate(q: Q, per: U.Units, rates: RateTable) -> Q:
-    """$30/day as /month -> $912.5/month."""
-    num = tuple((a, p) for a, p in q.units if p > 0)
-    if not any(p < 0 for _, p in q.units):
-        raise CalcError("not a rate")
-    target = num + tuple((a, -p) for a, p in per)
-    return convert(q, U.normalize(target), rates)
-
-
-def _custom_rate(value: Q, target: U.Units, rate: Value) -> Q:
-    if not isinstance(rate, Q):
-        raise CalcError("rate must be a number")
-    if rate.mag <= 0:
-        raise CalcError("rate must be positive")
-    if rate.unitless:
-        return Q(value.mag * rate.mag, target)
-    try:
-        out: Q | None = mul(value, rate, RateTable())  # empty table: no hidden conversions
-    except CalcError:  # $50 × USD/EUR can't cancel without rates: the rate goes the other way
-        out = None
-    if out is None or out.units != target:
-        out = div(value, rate, RateTable())
-    if U.normalize(out.units) != U.normalize(target):
-        raise CalcError("rate doesn't match")
-    return out
-
-
-def _apply_fn(name: str, arg: Value) -> Q:
-    if not isinstance(arg, Q):
-        raise CalcError("functions need numbers")
-    x = arg
-    units: U.Units = ()
-    if name in ("sqrt", "cbrt") and x.units:
-        root = 2 if name == "sqrt" else 3
-        if any(p % root for _, p in x.units):
-            raise CalcError("can't take that root of these units")
-        units = tuple((a, p // root) for a, p in x.units)
-    if name == "sqrt":
-        if not x.mag.is_finite() or x.mag < 0:
-            raise CalcError("invalid function argument")
-        try:
-            return Q(x.mag.sqrt(), units)
-        except DecimalException as exc:
-            raise CalcError("invalid function argument") from exc
-    if name in TRIG and x.units:
-        if x.units == (("degree", 1),):
-            v = math.radians(float(x.mag))
-        elif x.units == (("radian", 1),):
-            v = float(x.mag)
-        else:
-            raise CalcError("angle expected")
-    else:
-        if x.units and name not in ("abs", "cbrt"):
-            raise CalcError("plain number expected")
-        v = float(x.mag)
-    if name == "abs":
-        return Q(abs(x.mag), x.units, pct=x.pct)
-    if name in ("fact", "factorial"):
-        if v < 0 or v > 1000 or v != int(v):
-            raise CalcError("factorial needs a whole number up to 1000")
-        return Q(Decimal(math.factorial(int(v))))
-    try:
-        result = _dec(FLOAT_FUNCTIONS[name](v))
-    except (ValueError, OverflowError) as exc:
-        raise CalcError("invalid function argument") from exc
-    return Q(result, units)
-
-
-def _dec(f: float) -> Decimal:
-    if math.isnan(f) or math.isinf(f):
-        raise CalcError("result is not a number")
-    return Decimal(f"{f:.15g}")
-
-
-def _round(name: str, args: list[Value]) -> Q:
-    x = args[0]
-    if not isinstance(x, Q):
-        raise CalcError("functions need numbers")
-    places = 0
-    if len(args) > 1:
-        p = args[1]
-        if not isinstance(p, Q) or not p.unitless:
-            raise CalcError("places must be a number")
-        if not -20 <= p.mag <= 20:
-            raise CalcError("places must be between -20 and 20")
-        places = int(p.mag)
-    mag = x.mag * 100 if x.pct else x.mag
-    quantum = Decimal(1).scaleb(-places)
-    rounding = {"round": "ROUND_HALF_UP", "floor": "ROUND_FLOOR"}.get(name, "ROUND_CEILING")
-    out = mag.quantize(quantum, rounding=rounding)
-    if x.pct:
-        out = out / 100
-    return Q(out, x.units, pct=x.pct)
-
-
-def aggregate(kind: str, values: Sequence[Value], rates: RateTable, lines: bool = True) -> Q:
-    """Sum, average... of values.
-
-    With lines=True, use the most common kind of unit and report the result in
-    the last unit of that kind. Use plain numbers when there are no units.
-    A count always includes every value.
-    """
-    qs = [v for v in values if isinstance(v, Q) and not v.pct]
-    if kind == "count":
-        return Q(Decimal(len(values)))
-    if not qs:
-        if kind == "sum":
-            return Q(ZERO)
-        raise CalcError("nothing to average")
-    with_units = [q for q in qs if q.units]
-    if lines and with_units:
-        groups: dict[frozenset, list[tuple[int, Q]]] = {}
-        for n, q in enumerate(with_units):
-            groups.setdefault(frozenset(U.dims_of(q.units).items()), []).append((n, q))
-        best = max(groups.values(), key=lambda g: (len(g), g[-1][0]))
-        qs = [q for _, q in best]
-    target = next((q.units for q in reversed(qs) if q.units), ())
-    mags: list[Decimal] = []
-    for q in qs:
-        if q.units and q.units != target:
-            if not compatible(q.units, target):
-                continue
-            q = convert(q, target, rates)
-        mags.append(q.mag)
-    if not mags:
-        return Q(ZERO, target)
-    if kind == "sum":
-        return Q(sum(mags, ZERO), target)
-    if kind == "avg":
-        return Q(sum(mags, ZERO) / len(mags), target)
-    if kind == "median":
-        return Q(Decimal(median(mags)), target)
-    if kind == "stdev":
-        if len(mags) < 2:
-            raise CalcError("need at least two values")
-        return Q(_dec(stdev(float(m) for m in mags)), target)
-    raise CalcError(kind)
-
-
 type _QuestionOperand = Value | CalcError
 
 
@@ -1458,8 +853,7 @@ def _hole(p: Parser, *stop: str) -> _QuestionOperand:
         return p.expr(0, frozenset(stop))
     except CalcError as exc:
         if p.done() or p.at(*stop):
-            return exc  # check the rest of the question before reporting this error
-        # The failed parse stopped inside an operand.
+            return exc
         raise QuestionOperandError(exc.diagnostic.template, *exc.diagnostic.args) from exc
 
 
@@ -1488,7 +882,6 @@ def _ratio(a: _QuestionOperand, b: _QuestionOperand, rates: RateTable) -> Decima
 
 
 def _pat_change(p: Parser) -> Value | None:
-    # 50 to 75 is what % | 40 to 90 as % | 50 to 75 is what x | 20 to 40 as x
     a = _hole(p, "to")
     p.expect("to")
     b = _hole(p, "is", "as")
@@ -1503,65 +896,63 @@ def _pat_change(p: Parser) -> Value | None:
     return Q(r - 1, pct=True) if percent else Q(r, fmt="x")
 
 
+def _take_relation(p: Parser) -> str | None:
+    word = p.peek()
+    if word is None or word.key not in ("of", "on", "off"):
+        return None
+    p.pos += 1
+    return word.key
+
+
+def _relative_amount(p: Parser, value: _QuestionOperand) -> Decimal | None:
+    relation = _take_relation(p)
+    if relation is None:
+        return None
+    ratio = _ratio(value, _hole(p), p.rates)
+    return {"of": ratio, "on": ratio - 1, "off": 1 - ratio}[relation]
+
+
 def _pat_what_pct(p: Parser) -> Value | None:
-    # 180 is what % off 200 | 180 is what % on 150 | 20 is what % of 200 | 20 is what %
-    a = _hole(p, "is")
+    value = _hole(p, "is")
     p.expect("is")
     p.expect("what")
     p.expect("%", "percent")
     if p.done():
-        q = _q(a)
-        return Q(q.mag, pct=True)
-    word = p.peek()
-    if word is None or word.key not in ("of", "on", "off"):
-        return None
-    p.pos += 1
-    b = _hole(p)
-    r = _ratio(a, b, p.rates)
-    return Q({"of": r, "on": r - 1, "off": 1 - r}[word.key], pct=True)
+        return Q(_q(value).mag, pct=True)
+    amount = _relative_amount(p, value)
+    return Q(amount, pct=True) if amount is not None else None
 
 
 def _pat_as_pct_of(p: Parser) -> Value | None:
-    # 20 as a % of 200 | 20 as % of 200 | 50 as x of 5 | 2 as multiplier on 1 | 1 as x off 2
-    a = _hole(p, "as")
+    value = _hole(p, "as")
     p.expect("as")
     p.take("a")
-    if p.take("%", "percent"):
-        kind = "pct"
-    elif p.take("x", "multiplier"):
-        kind = "x"
-    else:
+    percent = p.take("%", "percent")
+    if not percent and not p.take("x", "multiplier"):
         return None
-    word = p.peek()
-    if word is None or word.key not in ("of", "on", "off"):
+    amount = _relative_amount(p, value)
+    if amount is None:
         return None
-    p.pos += 1
-    b = _hole(p)
-    r = _ratio(a, b, p.rates)
-    val = {"of": r, "on": r - 1, "off": 1 - r}[word.key]
-    return Q(val, pct=True) if kind == "pct" else Q(val, fmt="x")
+    return Q(amount, pct=True) if percent else Q(amount, fmt="x")
 
 
 def _pat_of_what(p: Parser) -> Value | None:
-    # 20 is 10% of what | 180 is 10% off what | 220 is 10% on what | 50 is 1/5 of what
     a = _hole(p, "is")
     p.expect("is")
     pct = _hole(p, "of", "on", "off")
-    word = p.peek()
-    if word is None or word.key not in ("of", "on", "off"):
+    relation = _take_relation(p)
+    if relation is None:
         return None
-    p.pos += 1
     p.expect("what")
     f = _pct_of(pct)
     qa = _q(a)
-    base = {"of": f, "on": 1 + f, "off": 1 - f}[word.key]
+    base = {"of": f, "on": 1 + f, "off": 1 - f}[relation]
     if base == 0:
         raise CalcError("division by zero")
     return Q(qa.mag / base, qa.units)
 
 
 def _pat_one_in(p: Parser) -> Value | None:
-    # 5% is 1 in what
     a = _hole(p, "is")
     p.expect("is")
     one = p.peek()
@@ -1577,7 +968,6 @@ def _pat_one_in(p: Parser) -> Value | None:
 
 
 def _pat_in_what_pct(p: Parser) -> Value | None:
-    # 3 in 20 is what %
     a = _hole(p, "in")
     p.expect("in")
     b = _hole(p, "is")
@@ -1588,7 +978,6 @@ def _pat_in_what_pct(p: Parser) -> Value | None:
 
 
 def _pat_proportion(p: Parser) -> Value | None:
-    # 20% is 500, what is 750 | if 20 is 30%, what is 60%
     p.take("if")
     x1 = _hole(p, "is")
     p.expect("is")
@@ -1610,7 +999,6 @@ def _pat_proportion(p: Parser) -> Value | None:
 
 
 def _pat_what_per(p: Parser) -> Value | None:
-    # $30/day is what per year
     a = _hole(p, "is")
     p.expect("is")
     p.expect("what")
@@ -1647,7 +1035,6 @@ def _expression_ranges(items: list[Item], keys: list[str]) -> Iterator[tuple[int
     operators = [
         i for i, it in enumerate(items) if it.kind in ("kw", "op") and it.key in MATH_OPERATORS
     ]
-    # A note can have extra values at either end. Keep the math operators and their operands.
     last_start = max(0, operators[0] - 1) if operators else length - 1
     first_end = min(length, operators[-1] + 2) if operators else 1
     for start in range(1, last_start + 1):
@@ -1664,7 +1051,6 @@ def _has_date_range_separator(keys: list[str], left: int, right: int) -> bool:
 
 
 def unsupported_date_in_range(tokens: list[Tok]) -> bool:
-    """Whether an unsupported date is linked to another date as a range endpoint."""
     dates = [i for i, token in enumerate(tokens) if token.kind in ("DATE", "INVALID_DATE")]
     keys = []
     for token in tokens:
@@ -1683,11 +1069,6 @@ def evaluate_tokens(
     plain: set[int] | None = None,
     skipped: set[int] | None = None,
 ) -> Value:
-    """Evaluate the whole line, then try shorter expressions in a note.
-
-    `plain` gets the id() of each soft keyword ("if", "to", "in") the maths didn't use.
-    `skipped` gets the id() of each item left out of the tail or head that worked.
-    """
     if unknown := next((it for it in items if it.kind == "unknown"), None):
         raise CalcError("{0} is not defined", unknown.key)
     soft = [it for it in items if it.kind == "kw" and it.key in SOFT]
@@ -1703,14 +1084,14 @@ def evaluate_tokens(
     first_error = None
     for n, (start, end) in enumerate(_expression_ranges(items, keys)):
         if len(dates) > 1 and (start > dates[0] or end <= dates[-1]):
-            continue  # don't silently choose one date from a sentence with several
+            continue
         cand = items if n == 0 else items[start:end]
         try:
             parser = Parser(cand, ctx)
             value = parser.statement()
         except CalcError:
             if n == 0:
-                raise  # the whole line is maths that can't be done: show no answer
+                raise
         except ParseError as exc:
             if n == 0:
                 first_error = exc

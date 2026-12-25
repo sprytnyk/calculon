@@ -1,5 +1,3 @@
-"""Exchange rate parsing."""
-
 import json
 from decimal import Decimal
 

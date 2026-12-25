@@ -1,5 +1,3 @@
-"""The decimal and grouping separators shared by input, output and Settings."""
-
 GROUPING_SPACES = " \u00a0\u202f\u2007\u2009"
 DEFAULT_NUMBER_STYLE = "comma_dot"
 NUMBER_STYLES = {
@@ -21,7 +19,6 @@ def number_sample(style: str) -> str:
 
 
 def decimal_mantissa(text: str, group: str, point: str) -> tuple[str | None, bool]:
-    """Return the normalized number and whether more digits could complete it."""
     whole, decimal_mark, fraction = text.translate(SPACE_TRANSLATION).partition(point)
     if group in whole:
         first, *middle, last = whole.split(group)

@@ -1,5 +1,3 @@
-"""Engine tests, mostly examples from Soulver's documentation."""
-
 import time
 from dataclasses import replace
 from datetime import datetime
@@ -11,19 +9,8 @@ from calculon.engine import Config, FormatOptions, RateTable, evaluate_sheet, fo
 from calculon.engine._unit_data import FACTOR_OVERRIDES, UNIT_DATA
 from calculon.engine.interpreter import Parser
 from calculon.engine.values import DateVal
+from tests.engine_data import CONFIG, NOW, RATES
 
-RATES = RateTable(
-    base="USD",
-    rates={
-        "EUR": Decimal("0.9"),
-        "GBP": Decimal("0.8"),
-        "UAH": Decimal("41"),
-        "AUD": Decimal("1.5"),
-        "JPY": Decimal("150"),
-    },
-)
-NOW = datetime(2026, 11, 10, 18, 30)
-CONFIG = Config(now=lambda: NOW)
 NUMBER_STYLES = ["comma_dot", "dot_comma", "space_comma", "space_dot"]
 
 
@@ -50,7 +37,6 @@ def test_linear_unit_calculations_do_not_load_pint(monkeypatch) -> None:
 
 
 def test_unit_table_matches_pint() -> None:
-    """Fails when Pint or the units change without python -m scripts.make_unit_data."""
     from scripts.make_unit_data import unit_expressions
 
     registry = units._registry()
@@ -422,7 +408,6 @@ def test_a_note_comma_works_like_a_comment(text, expected) -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # a tag after the comma isn't a note, so it can't reach a later total
         ("5 #a\n7 #b\ntotal of #a, #b daily\ntotal of #b", ["5", "7", "", "7"]),
         ("5 #food\ntotal of, #food daily\ntotal of #food", ["5", "", "5"]),
         ("$5 #food\ncoffee $5, daily #food\ntotal of #food", ["$5.00", "", "$5.00"]),
@@ -458,37 +443,39 @@ def test_a_comma_cannot_turn_a_line_into_a_subtotal() -> None:
 
 
 def test_switch_to_dot_comma_with_mixed_sheet() -> None:
-    text = """# Testing
-ohx travelling
-yes - we do
-salary = $100k
-tax = $5k
-net = salary - tax
-sadffsaf
-sadffsaf
-// $1000.1
-$1000,1
-1000,1
-100 500
-
-1000.123
-1000.100
-
-1) 100 500 500
-1. 100 500 500
-• 100 500 500
-1, 1234 1000
-
-10.1111
-11 december 2027
-01/02/2026
-01.02.2026
-01-02-2026
-11 November
-
-1 CAD in USD
-1 USD in CAD
-1.43 CAD in USD"""
+    text = (
+        "# Testing\n"
+        "ohx travelling\n"
+        "yes - we do\n"
+        "salary = $100k\n"
+        "tax = $5k\n"
+        "net = salary - tax\n"
+        "sadffsaf\n"
+        "sadffsaf\n"
+        "// $1000.1\n"
+        "$1000,1\n"
+        "1000,1\n"
+        "100 500\n"
+        "\n"
+        "1000.123\n"
+        "1000.100\n"
+        "\n"
+        "1) 100 500 500\n"
+        "1. 100 500 500\n"
+        "• 100 500 500\n"
+        "1, 1234 1000\n"
+        "\n"
+        "10.1111\n"
+        "11 december 2027\n"
+        "01/02/2026\n"
+        "01.02.2026\n"
+        "01-02-2026\n"
+        "11 November\n"
+        "\n"
+        "1 CAD in USD\n"
+        "1 USD in CAD\n"
+        "1.43 CAD in USD"
+    )
     result = evaluate_sheet(text, RATES, CONFIG, FormatOptions(number_style="dot_comma"))
     assert len(result.lines) == len(text.splitlines())
     assert result.lines[9].text == "$1.000,10"
@@ -497,7 +484,6 @@ $1000,1
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
-        # operators
         ("3 × 3", "9"),
         ("2 + 3 * 4", "14"),
         ("(2 + 3) * 4", "20"),
@@ -516,7 +502,6 @@ $1000,1
         ("1 / 3", "0.333"),
         ("10!", "3,628,800"),
         ("5 squared", "25"),
-        # percentages
         ("120 + 30%", "156"),
         ("30% of 700", "210"),
         ("10% + 20%", "30%"),
@@ -557,7 +542,6 @@ $1000,1
         ("1 as x off 2", "0.5x"),
         ("50 to 75 is what x", "1.5x"),
         ("20 to 40 as x", "2x"),
-        # currencies
         ("$19 for breakfast + $22 for the uber", "$41.00"),
         ("10 USD in EUR", "€9.00"),
         ("10 usd in eur", "€9.00"),
@@ -575,7 +559,6 @@ $1000,1
         ("$7bn", "$7,000,000,000.00"),
         ("$3 million", "$3,000,000.00"),
         ("-$5 + $2", "-$3.00"),
-        # units
         ("10 km in m", "10,000 m"),
         ("5 hours 30 minutes to seconds", "19,800 s"),
         ("100 pounds in kg", "45.359 kg"),
@@ -594,7 +577,6 @@ $1000,1
         ("1 GiB in MiB", "1,024 MiB"),
         ("60 mph in km/h", "96.561 km/h"),
         ("2 cups of flour", "2 cups"),
-        # rates
         ("$30 × 4 days", "$120.00"),
         ("3 hours / day", "3 hours/day"),
         ("$99 per week", "$99.00/week"),
@@ -606,7 +588,6 @@ $1000,1
         ("3 hours / 3 days", "0.042"),
         ("€30/day in €/month", "€913.11/month"),
         ("$24 a day for a year", "$8,765.82"),
-        # numbers
         ("2.5k", "2,500"),
         ("5M", "5,000,000"),
         ("1000000 + 2000", "1,002,000"),
@@ -635,7 +616,6 @@ $1000,1
         ("3 million + 10%", "3,300,000"),
         ("1.5e3", "1,500"),
         ("123456789 as sci", "1.235e8"),
-        # functions
         ("sqrt 16", "4"),
         ("sqrt(2)", "1.414"),
         ("square root of 81", "9"),
@@ -647,13 +627,11 @@ $1000,1
         ("log 1000", "3"),
         ("abs(-4)", "4"),
         ("pi * 2", "6.283"),
-        # statistics
         ("total of 3; 4; 7; 9", "23"),
         ("average of 36; 42; 19; 81", "44.5"),
         ("count of 1; 2; 3; 4; 5", "5"),
         ("median of 10; 20; 30", "20"),
         ("standard deviation of 20; 30; 40", "10"),
-        # comments, labels, quotes
         ("Cost of 128 GB iPhone 16: $999", "$999.00"),
         ("I spent $128 + $45 on clothes // on 10-02-2019", "$173.00"),
         ("$999 (for iPhone 16)", "$999.00"),
@@ -663,7 +641,6 @@ $1000,1
         ("just some words", ""),
         ("Room 101 costs $45", "$45.00"),
         ("4 people × $20", "$80.00"),
-        # dates (today is 10 Nov 2026, 18:30)
         ("10 June + 3 weeks", "1 July"),
         ("April 1, 2019 − 3 months 5 days", "27 December 2018"),
         ("1988-02-12 + 32 years", "12 February 2020"),
@@ -688,7 +665,6 @@ $1000,1
         ("January 31 2020 + 1 month", "29 February 2020"),
         ("7:45am - 4:20pm", "8 hours 35 min"),
         ("9:00 + 90 minutes", "10:30:00"),
-        # a night is one day
         ("2 nights", "2 nights"),
         ("2 nights in hours", "48 hours"),
         ("€95/night * 2 nights", "€190.00"),
@@ -701,18 +677,16 @@ $1000,1
         ("Meeting March 5, 10:00 - 11:30", "1 hour 30 min"),
         ("March 5 10:00 to 12:30", "2 hours 30 min"),
         ("10 June + 2 nights", "12 June"),
-        # nights with a time end at 12:00 check-out; before 06:00 is still the night before
         ("2026-11-11 14:00 + 2 nights", "13 November, 12:00:00"),
         ("2026-11-11 23:30 + 1 night", "12 November, 12:00:00"),
         ("2026-11-12 01:00 + 1 night", "12 November, 12:00:00"),
         ("2026-11-11 14:00 + 1 night 2 hours", "12 November, 14:00:00"),
         ("2026-11-11 14:00 + 2 days", "13 November, 14:00:00"),
-        # a date followed by a time
         ("2026-11-11 15:00", "11 November, 15:00:00"),
         ("2026-11-11 at 15:00 + 1 day", "12 November, 15:00:00"),
         ("Nov 11, 2026 3pm + 26 hours", "12 November, 17:00:00"),
         ("11 Nov 2026 15:00", "11 November, 15:00:00"),
-        ("12 November, 17:00", "12 November, 17:00:00"),  # an answer pasted back
+        ("12 November, 17:00", "12 November, 17:00:00"),
         ("Nov 11, 2026, 3pm", "11 November, 15:00:00"),
         ("Nov 2026 15:00", "1 November, 15:00:00"),
         ("12 June 2027 @ 9:00", "12 June 2027, 09:00:00"),
@@ -814,7 +788,6 @@ def test_total_assigned_to_variable() -> None:
 
 
 def test_empty_assignment_names_the_subtotal() -> None:
-    """As in Soulver: "food =" with nothing after it is a subtotal line named food."""
     text = "$10\n$15\nfood =\n$5\nfuel = // car\nfood + fuel"
     assert calc(text) == ["$10.00", "$15.00", "$25.00", "$5.00", "$5.00", "$30.00"]
 
@@ -858,12 +831,10 @@ def test_a_leading_number_left_out_of_the_maths_looks_like_a_list_number() -> No
     ],
 )
 def test_money_times_money_keeps_the_right_hand_currency(line: str, expected: str) -> None:
-    """As in Soulver: no "25 USD²"."""
     assert one(line) == expected
 
 
 def test_an_operator_at_the_start_continues_the_line_just_above() -> None:
-    """As typing does in Soulver, "-" included, so a list of costs is a running balance."""
     assert calc("$1000\n-200\n- 50\n+ 25\n× 2\n/ 5\n^ 2") == [
         "$1,000.00",
         "$800.00",
@@ -903,7 +874,7 @@ def test_a_note_starting_with_an_operator_does_not_repeat_the_answer_above() -> 
 def test_big_answers_are_short_in_the_answers_column_only() -> None:
     res = evaluate_sheet("$386.8M\n999999\n999999999\n100000000 km\n2^64", RATES, CONFIG)
     assert [line.short for line in res.lines] == ["$386.8M", "", "1B", "100M km", "1.845e19"]
-    assert res.lines[0].text == "$386,800,000.00"  # hover and copy give it in full
+    assert res.lines[0].text == "$386,800,000.00"
     uk = evaluate_sheet("₴5000000", RATES, CONFIG, FormatOptions(lang="uk"))
     assert uk.lines[0].short == "5 млн ₴"
 
@@ -1021,7 +992,7 @@ def test_the_sheet_total_counts_each_answer_once(text: str, expected: str) -> No
 def test_a_total_below_a_tag_total_counts_each_line_once() -> None:
     res = evaluate_sheet("$20 lunch #food\n$15 taxi\ntotal of #food\ntotal", RATES, CONFIG)
     assert [line.text for line in res.lines][-2:] == ["$20.00", "$35.00"]
-    assert not res.lines[2].is_total  # not bold, and the block goes on past it
+    assert not res.lines[2].is_total
 
 
 @pytest.mark.parametrize(
@@ -1038,7 +1009,7 @@ def test_money_wins_the_sheet_total() -> None:
     costs = "rent = 12k UAH\nfood = 8k UAH\ntotal"
     assert sheet_total(speeds + costs) == "₴20,000.00"
     assert sheet_total(speeds + "# Costs\n" + costs) == "₴40,000.00"
-    assert sheet_total(speeds + "2 km") == "70.875 MB/s"  # no money: the kind used most
+    assert sheet_total(speeds + "2 km") == "70.875 MB/s"
 
 
 def test_number_styles() -> None:
@@ -1061,15 +1032,17 @@ def test_current_time_shows_seconds(clock_24h: bool, expected: str) -> None:
 
 
 def test_timeline() -> None:
-    sheet = """@from 2026-11-11 at 15:00
-London: 1 night
-Driving: 2 hours
-Hotel: $100 * 2
-2 hours * 3
-stay = 2 nights
-# Day 2
-Time zone shift: -1 hour
-@to"""
+    sheet = (
+        "@from 2026-11-11 at 15:00\n"
+        "London: 1 night\n"
+        "Driving: 2 hours\n"
+        "Hotel: $100 * 2\n"
+        "2 hours * 3\n"
+        "stay = 2 nights\n"
+        "# Day 2\n"
+        "Time zone shift: -1 hour\n"
+        "@to"
+    )
     assert calc(sheet) == [
         "11 November, 15:00:00",
         "12 November, 12:00:00",
@@ -1087,34 +1060,28 @@ def test_timeline_hotel_nights() -> None:
     sheet = "@from 11 Nov 2026 at 14:00\nHotel: 2 nights\n@to 2026-11-13 12:00"
     assert one(sheet) == "0 hours left"
     assert one(sheet.replace("nights", "days")) == "2 hours over"
-    # @from without a time: 02:00 after a walk isn't a late arrival
     walk = "@from 2026-11-11\nWalk: 2 hours\nHotel: 1 night"
     assert one(walk) == "12 November, 12:00:00"
-    # @to without a time compares whole days
     nye = "@from 2026-12-30 at 15:00\nNYE: 2 nights\n@to 2027-01-01"
     assert one(nye) == "0 days left"
     assert one(nye.replace("2 nights", "3 nights")) == "1 day over"
     assert one(nye.replace("2 nights", "1 night")) == "1 day left"
-    # a label ending in a digit is still a label, so it moves the timeline
     two = "@from 2028-02-28 at 15:00\nHotel: 1 night\nHotel 2: 1 night\n@to 2028-03-01 12:00"
     assert calc(two)[2:] == ["1 March 2028, 12:00:00", "0 hours left"]
 
 
 def test_timeline_boundary() -> None:
     start = "@from 2026-11-11 15:00\nLondon: 1 day\n"
-    # days and hours keep it short; hovering over @to shows it exactly
     assert one(start + "@to 2026-11-14 18:40") == "2 days 3 hours left"
     assert one(start + "@to 2026-11-13 15:40") == "1 day left"
     assert one(start + "@to 2026-11-13 14:20") == "23 hours 20 min left"
     assert one(start + "@to 2026-11-12 15:20") == "20 min left"
     assert one(start + "@to 2026-11-12 12:00") == "3 hours over"
-    assert one(start + "@to 2026-11-13") == "1 day left"  # no time: whole days
-    # how long the timeline lasts shows when hovering over @to
+    assert one(start + "@to 2026-11-13") == "1 day left"
     res = evaluate_sheet(start + "  @to 2026-11-13 15:00", RATES, CONFIG, FormatOptions())
     assert res.lines[-1].hints == [(2, 5, "1 day left\nlasts 1 day")]
     res = evaluate_sheet(start + "@to", RATES, CONFIG, FormatOptions())
     assert res.lines[-1].hints == [(0, 3, "lasts 1 day")]
-    # an answer pasted back into a sheet gives the same answer
     assert one("1 day left") == "1 day"
     assert one("12 November, 15:00") == "12 November, 15:00:00"
     res = evaluate_sheet(
@@ -1124,20 +1091,17 @@ def test_timeline_boundary() -> None:
 
 
 def test_timeline_edges() -> None:
-    # a date alone starts at midnight; months and leap days come from date maths
     assert calc("@from 2028-02-28\nLeap: 1 day 2 hours\nNext: 1 month") == [
         "28 February 2028",
         "29 February 2028, 02:00:00",
         "29 March 2028, 02:00:00",
     ]
-    # a bad @from shows the error; lines below just show durations
     res = evaluate_sheet("@from soon\nRome: 2 days\n@to", RATES, CONFIG, FormatOptions())
     assert [(r.text, r.error) for r in res.lines] == [
         ("", "@from needs a date"),
         ("2 days", ""),
         ("", ""),
     ]
-    # a block ends at @to, at ---, and at the next @from
     assert calc("@from 2026-11-11\nA: 1 day\n@to\nB: 1 day") == [
         "11 November",
         "12 November",
@@ -1148,7 +1112,6 @@ def test_timeline_edges() -> None:
     assert one("@from 2026-11-11\nA: 1 day\n@from 2026-12-01\nB: 1 day\n@to") == ("2 December")
     res = evaluate_sheet("@to", RATES, CONFIG, FormatOptions())
     assert res.lines[0].error == "no @from above"
-    # outside a block nothing moves, and @ still means "at"
     assert one("London: 2 nights") == "2 nights"
     assert one("$5 @ 3") == "3"
 
@@ -1313,7 +1276,7 @@ def test_explicit_list_keeps_plain_numbers() -> None:
         ("2³ + 1", "9"),
         ("(1 + 2)²", "9"),
         ("3 m²", "3 m²"),
-        ("٣ + 1", "4"),  # other scripts' digits are still digits
+        ("٣ + 1", "4"),
     ],
 )
 def test_superscript_powers(line: str, expected: str) -> None:
@@ -1321,7 +1284,6 @@ def test_superscript_powers(line: str, expected: str) -> None:
 
 
 def test_bad_input_gives_an_error_not_a_crash() -> None:
-    """Found by fuzzing: each of these used to raise inside the engine or hang."""
     res = evaluate_sheet("1\nline 1e999999\n0^-1\n²", RATES, CONFIG, FormatOptions())
     assert [line.text for line in res.lines] == ["1", "", "", ""]
     assert res.lines[1].error == "no such line"
@@ -1330,14 +1292,12 @@ def test_bad_input_gives_an_error_not_a_crash() -> None:
     assert big.lines[0].text == "1e25 км"
     assert calc("1e999999 as %") == [""]
     assert evaluate_sheet("9e999999\n9e999999", RATES, CONFIG).total is None
-    # a maths error in one part of the line: the rest still gets a go
     line = evaluate_sheet("3 days 10% ago", RATES, CONFIG).lines[0]
     assert (line.text, line.error) == ("3 days", "")
 
 
 @pytest.mark.parametrize("line", ["1e999999 in hex", "5 km^1e999999", "round(1.5; 1e999999)"])
 def test_huge_numbers_answer_fast(line: str) -> None:
-    """int(1e999999) takes about a minute, which froze the window."""
     start = time.perf_counter()
     one(line)
     assert time.perf_counter() - start < 1
@@ -1370,13 +1330,12 @@ def test_words_in_prose_are_not_coloured_as_keywords() -> None:
         ("10 GB at 100 Mbps in minutes", "13.333 min"),
         ("100 Mbps × 1 hour in GB", "45 GB"),
         ("10 km at 5 kph", "2 hours"),
-        # lowercase, as people type it: mb is megabytes, mbps is megabits
         ("1 mbps in mb/s", "0.125 MB/s"),
         ("1 mbps in mbs", "0.125 MB/s"),
         ("1 MBs in Mbps", "8 Mbps"),
         ("500 mb in gb", "0.5 GB"),
         ("1 mbit in mb", "0.125 MB"),
-        ("1 Mb in MB", "0.125 MB"),  # exact case stays SI
+        ("1 Mb in MB", "0.125 MB"),
         ("10 gb at 100 mbps in minutes", "13.333 min"),
     ],
 )
@@ -1393,9 +1352,8 @@ def test_data_rates_in_ukrainian() -> None:
 def test_variables_carry_their_values_for_hover() -> None:
     lines = evaluate_sheet("rent = $1000\nrent = rent + 50\nrent * 2 // rent", RATES, CONFIG).lines
     assert lines[0].hints == [(0, 4, "$1,000.00")]
-    # the value the line used, then the new one on the name being assigned
     assert sorted(lines[1].hints) == [(0, 4, "$1,050.00"), (7, 11, "$1,000.00")]
-    assert lines[2].hints == [(0, 4, "$1,050.00")]  # not the word in the comment
+    assert lines[2].hints == [(0, 4, "$1,050.00")]
 
 
 @pytest.mark.parametrize(
@@ -1444,7 +1402,7 @@ def test_less_common_phrasings(text: str, answer: str) -> None:
     ],
 )
 def test_weekdays_count_from_today(text: str, answer: str) -> None:
-    assert one(text) == answer  # today is Tuesday 10 November
+    assert one(text) == answer
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,3 @@
-"""Currency codes, symbols and the exchange rate table."""
-
 import json
 import time
 from dataclasses import dataclass, field
@@ -8,19 +6,18 @@ from decimal import Decimal
 
 from .diagnostics import DiagnosticError
 
-# ISO 4217 codes recognised even before any rates are loaded.
-_CODES = """
-AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN
-BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD
-FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY
-KES KGS KHR KMF KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU
-MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON
-RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SYP SZL THB TJS TMT TND TOP
-TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL
-"""
+_CODES = (
+    "\n"
+    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN\n"
+    "BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD\n"
+    "FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY\n"
+    "KES KGS KHR KMF KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU\n"
+    "MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON\n"
+    "RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SYP SZL THB TJS TMT TND TOP\n"
+    "TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL\n"
+)
 KNOWN_CODES = frozenset(_CODES.split())
 
-# Symbols typed before a number. "$" is resolved from settings.
 PREFIX_SYMBOLS: dict[str, str] = {
     "US$": "USD",
     "NZ$": "NZD",
@@ -50,7 +47,6 @@ PREFIX_SYMBOLS: dict[str, str] = {
     "zł": "PLN",
 }
 
-# Currency names (case-insensitive). "pound" is left out: Soulver reads it as mass.
 NAMES: dict[str, str] = {
     "dollar": "USD",
     "dollars": "USD",
@@ -70,7 +66,6 @@ NAMES: dict[str, str] = {
     "francs": "CHF",
     "sterling": "GBP",
     "quid": "GBP",
-    # Ukrainian ("фунт" stays a mass unit, like "pound")
     "грн": "UAH",
     "гривня": "UAH",
     "гривні": "UAH",
@@ -99,7 +94,6 @@ NAMES: dict[str, str] = {
     "юанів": "CNY",
 }
 
-# Symbol used when showing a result; everything else is shown as "12.00 CHF".
 DISPLAY_SYMBOLS: dict[str, str] = {
     "USD": "$",
     "EUR": "€",
@@ -128,11 +122,9 @@ def _currency_code(value: object) -> str | None:
 
 @dataclass
 class RateTable:
-    """Rates as 'units of CODE per 1 unit of base'."""
-
     base: str = "USD"
     rates: dict[str, Decimal] = field(default_factory=dict)
-    updated: float = 0.0  # unix time of the source's last update
+    updated: float = 0.0
     source: str = ""
 
     def __post_init__(self) -> None:
@@ -142,7 +134,6 @@ class RateTable:
         return code in self.rates
 
     def rate(self, src: str, dst: str) -> Decimal:
-        """How many dst for one src."""
         if src == dst:
             return Decimal(1)
         try:
@@ -152,15 +143,6 @@ class RateTable:
 
     @classmethod
     def parse(cls, payload: bytes | str, source: str = "") -> RateTable:
-        """Parse a rates JSON document.
-
-        Accepted format (also matches open.er-api.com and Frankfurter):
-            {"base": "USD", "rates": {"EUR": 0.92, "UAH": 41.3, ...}}
-        "base_code" may be used instead of "base"; it defaults to USD. Each rate is
-        how many units of that currency one unit of the base buys. An optional
-        "time_last_update_unix" (or "updated", unix seconds, or "date", YYYY-MM-DD)
-        is kept for display.
-        """
         try:
             data = json.loads(payload)
         except (ValueError, RecursionError) as exc:
@@ -208,7 +190,6 @@ class RateTable:
                 stamp = datetime.fromisoformat(date).replace(tzinfo=UTC).timestamp()
             else:
                 stamp = time.time()
-            # The UI displays this as local time, whose range depends on the platform.
             datetime.fromtimestamp(stamp)
         except (OSError, OverflowError, TypeError, ValueError) as exc:
             raise RatesError("invalid rate timestamp") from exc
@@ -227,7 +208,6 @@ class RateTable:
 
 
 def display(code: str) -> tuple[str, bool]:
-    """Return (text, is_prefix) for a currency code."""
     sym = DISPLAY_SYMBOLS.get(code)
     if sym:
         return sym, True

@@ -1,9 +1,3 @@
-"""Unit table and unit math.
-
-Calculon recognises only the words listed below. It looks up simple conversions,
-speeds and data rates in a table generated from Pint. Other conversions call Pint.
-"""
-
 from decimal import Decimal
 from functools import cache
 from typing import TYPE_CHECKING
@@ -18,7 +12,6 @@ PINT_NAMES = {"decade": "decade_of_years"}
 
 @cache
 def _registry() -> UnitRegistry:
-    """Load the shared Pint registry on first use."""
     from ._unit_registry import registry
 
     return registry
@@ -28,14 +21,10 @@ def _pint(atom: str) -> str:
     return PINT_NAMES.get(atom, atom)
 
 
-# A unit expression is a tuple of (atom, power). An atom is a pint unit name
-# ("kilometer") or a currency code prefixed with CUR ("¤USD").
 CUR = "¤"
 type Units = tuple[tuple[str, int], ...]
 
-# pint name, display (singular, plural), case-sensitive symbols, case-insensitive names
 _DEFS: list[tuple[str, tuple[str, str], list[str], list[str]]] = [
-    # length
     (
         "millimeter",
         ("mm", "mm"),
@@ -58,7 +47,6 @@ _DEFS: list[tuple[str, tuple[str, str], list[str], list[str]]] = [
     ("mile", ("mi", "mi"), ["mi"], ["mile", "miles"]),
     ("nautical_mile", ("nmi", "nmi"), ["nmi"], ["nauticalmile", "nauticalmiles"]),
     ("light_year", ("ly", "ly"), ["ly"], ["lightyear", "lightyears"]),
-    # mass
     ("milligram", ("mg", "mg"), ["mg"], ["milligram", "milligrams"]),
     ("gram", ("g", "g"), ["g"], ["gram", "grams", "gramme", "grammes"]),
     ("kilogram", ("kg", "kg"), ["kg"], ["kilogram", "kilograms", "kilo", "kilos"]),
@@ -67,7 +55,6 @@ _DEFS: list[tuple[str, tuple[str, str], list[str], list[str]]] = [
     ("ounce", ("oz", "oz"), ["oz"], ["ounce", "ounces"]),
     ("stone", ("st", "st"), ["st"], ["stone", "stones"]),
     ("carat", ("ct", "ct"), ["ct"], ["carat", "carats"]),
-    # volume
     (
         "milliliter",
         ("ml", "ml"),
@@ -94,10 +81,8 @@ _DEFS: list[tuple[str, tuple[str, str], list[str], list[str]]] = [
     ("tablespoon", ("tbsp", "tbsp"), ["tbsp"], ["tablespoon", "tablespoons"]),
     ("teaspoon", ("tsp", "tsp"), ["tsp"], ["teaspoon", "teaspoons"]),
     ("fluid_ounce", ("fl oz", "fl oz"), ["floz"], ["fluidounce", "fluidounces"]),
-    # area
     ("hectare", ("ha", "ha"), ["ha"], ["hectare", "hectares"]),
     ("acre", ("acre", "acres"), [], ["acre", "acres"]),
-    # time
     ("millisecond", ("ms", "ms"), ["ms"], ["millisecond", "milliseconds", "msec", "msecs"]),
     ("second", ("s", "s"), ["s"], ["second", "seconds", "sec", "secs"]),
     ("minute", ("min", "min"), [], ["minute", "minutes", "min", "mins"]),
@@ -110,12 +95,9 @@ _DEFS: list[tuple[str, tuple[str, str], list[str], list[str]]] = [
     ("year", ("year", "years"), [], ["year", "years", "yr", "yrs"]),
     ("decade", ("decade", "decades"), [], ["decade", "decades"]),
     ("century", ("century", "centuries"), [], ["century", "centuries"]),
-    # temperature
     ("degree_Celsius", ("°C", "°C"), ["°C", "℃", "C"], ["celsius", "degc"]),
     ("degree_Fahrenheit", ("°F", "°F"), ["°F", "℉", "F"], ["fahrenheit", "degf"]),
     ("kelvin", ("K", "K"), ["K"], ["kelvin", "kelvins"]),
-    # data: exact case is SI (Mb megabit, MB megabyte); lowercase mb, gb, kb mean bytes,
-    # the way people write file sizes. Anything with "bit" or "bps" is bits.
     ("bit", ("bit", "bits"), ["b"], ["bit", "bits"]),
     ("byte", ("B", "B"), ["B"], ["byte", "bytes"]),
     ("kilobit", ("kbit", "kbit"), ["kbit"], ["kilobit", "kilobits"]),
@@ -131,11 +113,9 @@ _DEFS: list[tuple[str, tuple[str, str], list[str], list[str]]] = [
     ("mebibyte", ("MiB", "MiB"), ["MiB", "mib"], ["mebibyte", "mebibytes"]),
     ("gibibyte", ("GiB", "GiB"), ["GiB", "gib"], ["gibibyte", "gibibytes"]),
     ("tebibyte", ("TiB", "TiB"), ["TiB", "tib"], ["tebibyte", "tebibytes"]),
-    # speed (compound units are also built with "/" and "per")
     ("mile_per_hour", ("mph", "mph"), ["mph"], []),
     ("kilometer_per_hour", ("km/h", "km/h"), ["kph", "kmh"], []),
     ("knot", ("kn", "kn"), ["kn", "kt"], ["knot", "knots"]),
-    # "x_per_y" names are read as x / y, so 10 GB / 100 Mbps gives a time
     ("bit_per_second", ("bps", "bps"), ["bps"], []),
     ("kilobit_per_second", ("kbps", "kbps"), ["kbps", "Kbps"], []),
     ("megabit_per_second", ("Mbps", "Mbps"), ["Mbps", "mbps"], []),
@@ -146,7 +126,6 @@ _DEFS: list[tuple[str, tuple[str, str], list[str], list[str]]] = [
     ("megabyte_per_second", ("MB/s", "MB/s"), ["MBps", "MBs", "mbs"], []),
     ("gigabyte_per_second", ("GB/s", "GB/s"), ["GBps", "GBs", "gbs"], []),
     ("terabyte_per_second", ("TB/s", "TB/s"), ["TBps", "TBs", "tbs"], []),
-    # energy, power, pressure, frequency
     ("joule", ("J", "J"), ["J"], ["joule", "joules"]),
     ("kilojoule", ("kJ", "kJ"), ["kJ"], ["kilojoule", "kilojoules"]),
     ("calorie", ("cal", "cal"), ["cal"], ["calorie", "calories"]),
@@ -166,23 +145,10 @@ _DEFS: list[tuple[str, tuple[str, str], list[str], list[str]]] = [
     ("kilohertz", ("kHz", "kHz"), ["kHz"], ["kilohertz"]),
     ("megahertz", ("MHz", "MHz"), ["MHz"], ["megahertz"]),
     ("gigahertz", ("GHz", "GHz"), ["GHz"], ["gigahertz"]),
-    # angle
     ("degree", ("°", "°"), ["°", "deg"], ["degree", "degrees"]),
     ("radian", ("rad", "rad"), ["rad"], ["radian", "radians"]),
 ]
 
-SYMBOLS: dict[str, str] = {}
-NAMES: dict[str, str] = {}
-DISPLAY: dict[str, tuple[str, str]] = {}
-for _name, _disp, _syms, _names in _DEFS:
-    DISPLAY[_name] = _disp
-    for _s in _syms:
-        SYMBOLS[_s] = _name
-    for _n in _names:
-        NAMES[_n] = _name
-
-# Ukrainian: pint name, display (one, few, many), case-sensitive symbols, case-insensitive
-# names. Display forms follow Ukrainian plurals: 1 година, 2 години, 5 годин, 1,5 години.
 _UK_DEFS: list[tuple[str, tuple[str, str, str], list[str], list[str]]] = [
     ("millimeter", ("мм", "мм", "мм"), ["мм"], ["міліметр", "міліметри", "міліметрів"]),
     ("centimeter", ("см", "см", "см"), ["см"], ["сантиметр", "сантиметри", "сантиметрів"]),
@@ -248,7 +214,7 @@ _UK_DEFS: list[tuple[str, tuple[str, str, str], list[str], list[str]]] = [
     ("year", ("рік", "роки", "років"), [], ["рік", "роки", "років", "року"]),
     ("decade", ("десятиліття", "десятиліття", "десятиліть"), [], ["десятиліття", "десятиліть"]),
     ("century", ("століття", "століття", "століть"), [], ["століття", "століть"]),
-    ("degree_Celsius", ("°C", "°C", "°C"), ["°С"], []),  # Cyrillic С
+    ("degree_Celsius", ("°C", "°C", "°C"), ["°С"], []),
     ("kelvin", ("K", "K", "K"), ["К"], []),
     ("bit", ("біт", "біти", "бітів"), [], ["біт", "біти", "бітів"]),
     ("byte", ("Б", "Б", "Б"), ["Б"], ["байт", "байти", "байтів"]),
@@ -297,40 +263,66 @@ _UK_DEFS: list[tuple[str, tuple[str, str, str], list[str], list[str]]] = [
     ("degree", ("°", "°", "°"), [], ["градус", "градуси", "градусів"]),
     ("radian", ("рад", "рад", "рад"), ["рад"], ["радіан", "радіани", "радіанів"]),
 ]
-DISPLAY_UK: dict[str, tuple[str, str, str]] = {}
-for _name, _forms, _syms, _names in _UK_DEFS:
-    DISPLAY_UK[_name] = _forms
-    for _s in _syms:
-        SYMBOLS[_s] = _name
-    for _n in _names:
-        NAMES[_n] = _name
+DISPLAY = {name: forms for name, forms, _, _ in _DEFS}
+DISPLAY_UK = {name: forms for name, forms, _, _ in _UK_DEFS}
+SYMBOLS: dict[str, str] = {}
+NAMES: dict[str, str] = {}
+for _name, _, _symbols, _names in (*_DEFS, *_UK_DEFS):
+    for _symbol in _symbols:
+        SYMBOLS[_symbol] = _name
+    for _alias in _names:
+        NAMES[_alias] = _name
 
-
-# Locative forms for conversions: "90 хв у годинах", "5 миль у кілометрах".
-for _word, _name in {
-    "міліметрах": "millimeter", "сантиметрах": "centimeter", "метрах": "meter",
-    "кілометрах": "kilometer", "дюймах": "inch", "футах": "foot", "ярдах": "yard",
-    "милях": "mile", "грамах": "gram", "кілограмах": "kilogram", "тоннах": "metric_ton",
-    "фунтах": "pound", "унціях": "ounce", "літрах": "liter", "мілілітрах": "milliliter",
-    "галонах": "gallon", "гектарах": "hectare", "акрах": "acre", "секундах": "second",
-    "хвилинах": "minute", "годинах": "hour", "днях": "day", "добах": "day", "ночах": "night",
-    "тижнях": "week", "місяцях": "month", "роках": "year", "десятиліттях": "decade",
-    "століттях": "century", "байтах": "byte",
-    "кілобайтах": "kilobyte", "мегабайтах": "megabyte", "гігабайтах": "gigabyte",
-    "терабайтах": "terabyte", "бітах": "bit", "градусах": "degree", "радіанах": "radian",
-    "калоріях": "calorie", "кілокалоріях": "kilocalorie",
-}.items():  # fmt: skip
-    NAMES[_word] = _name
+NAMES |= {
+    "міліметрах": "millimeter",
+    "сантиметрах": "centimeter",
+    "метрах": "meter",
+    "кілометрах": "kilometer",
+    "дюймах": "inch",
+    "футах": "foot",
+    "ярдах": "yard",
+    "милях": "mile",
+    "грамах": "gram",
+    "кілограмах": "kilogram",
+    "тоннах": "metric_ton",
+    "фунтах": "pound",
+    "унціях": "ounce",
+    "літрах": "liter",
+    "мілілітрах": "milliliter",
+    "галонах": "gallon",
+    "гектарах": "hectare",
+    "акрах": "acre",
+    "секундах": "second",
+    "хвилинах": "minute",
+    "годинах": "hour",
+    "днях": "day",
+    "добах": "day",
+    "ночах": "night",
+    "тижнях": "week",
+    "місяцях": "month",
+    "роках": "year",
+    "десятиліттях": "decade",
+    "століттях": "century",
+    "байтах": "byte",
+    "кілобайтах": "kilobyte",
+    "мегабайтах": "megabyte",
+    "гігабайтах": "gigabyte",
+    "терабайтах": "terabyte",
+    "бітах": "bit",
+    "градусах": "degree",
+    "радіанах": "radian",
+    "калоріях": "calorie",
+    "кілокалоріях": "kilocalorie",
+}
 
 
 def uk_plural(amount: Decimal | None, forms: tuple[str, str, str]) -> str:
-    """Pick the Ukrainian form: 1 година, 2 години, 5 годин; fractions take the second."""
     one, few, many = forms
     if amount is None:
         return one
     if not amount.is_finite() or abs(amount) >= Decimal("1e15"):
-        return many  # shown as 1e25: "1e25 годин"; quantize fails this big
-    amount = abs(amount).quantize(Decimal("1e-6"))  # as shown, not 44.9999999
+        return many
+    amount = abs(amount).quantize(Decimal("1e-6"))
     if amount != amount.to_integral_value():
         return few
     n = int(amount)
@@ -341,7 +333,6 @@ def uk_plural(amount: Decimal | None, forms: tuple[str, str, str]) -> str:
     return many
 
 
-# Two-word unit names, matched before single words.
 PHRASES: dict[tuple[str, ...], str] = {
     ("fl", "oz"): "fluid_ounce",
     ("fluid", "ounce"): "fluid_ounce",
@@ -370,7 +361,6 @@ TEMPERATURES = {"degree_Celsius", "degree_Fahrenheit", "kelvin"}
 
 
 def lookup(word: str) -> str | None:
-    """Return the pint unit name for a word, or None."""
     if word in SYMBOLS:
         return SYMBOLS[word]
     base = word
@@ -384,7 +374,6 @@ def lookup(word: str) -> str | None:
 
 
 def expand(atom: str, power: int) -> list[tuple[str, int]]:
-    """'megabit_per_second' becomes megabit / second, so it divides and cancels like Mb/s."""
     head, sep, tail = atom.partition("_per_")
     if sep and tail:
         return [(head, power), (tail, -power)]
@@ -407,7 +396,6 @@ CUSTOM = "~"
 
 
 def is_custom(atom: str) -> bool:
-    """Units made up on the fly from words used in rates: "€95/night"."""
     return atom.startswith(CUSTOM)
 
 
@@ -439,7 +427,6 @@ def dimensionality(atom: str) -> tuple[tuple[str, int], ...]:
 
 
 def dims_of(units: Units) -> dict[str, int]:
-    """Combined dimensionality as {base dimension: power}."""
     out: dict[str, int] = {}
     for atom, power in units:
         for dim, p in dimensionality(atom):
@@ -465,7 +452,6 @@ def _linear_factor(src: str, dst: str) -> Decimal | None:
 
 @cache
 def factor(src: str, dst: str) -> Decimal:
-    """How many dst are in one src (both physical, same dimensionality)."""
     fast = _linear_factor(src, dst)
     if fast is not None:
         return fast
@@ -485,7 +471,6 @@ def _linear_unit(units: Units) -> str | None:
 
 
 def physical_factor(src: Units, dst: Units) -> Decimal:
-    """Factor converting the physical part of src into the physical part of dst."""
     source, target = _linear_unit(src), _linear_unit(dst)
     if source is not None and target is not None:
         fast = _linear_factor(source, target)
@@ -520,7 +505,6 @@ def convert_temperature(value: Decimal, src: str, dst: str) -> Decimal:
 
 
 def normalize(units: Units) -> Units:
-    """Merge equal atoms and drop zero powers, keeping first-seen order."""
     powers: dict[str, int] = {}
     for atom, power in units:
         name, p = split_power(atom)
@@ -529,7 +513,6 @@ def normalize(units: Units) -> Units:
 
 
 def larger(a: str, b: str) -> str:
-    """Of two same-dimension units, the larger one."""
     return a if factor(a, b) >= 1 else b
 
 
@@ -574,7 +557,6 @@ COMPOUND_NAMES_UK: dict[Units, str] = {
 def display_units(
     units: Units, magnitude: Decimal | None = None, lang: str = "en"
 ) -> tuple[str, str]:
-    """Return (prefix, suffix) text for a value's units, e.g. ("$", "/week")."""
     compound = COMPOUND_NAMES_UK if lang == "uk" else COMPOUND_NAMES
     if units in compound:
         return "", " " + compound[units]
@@ -600,7 +582,6 @@ _SUPER = {2: "²", 3: "³"}
 
 
 def atom_text(atom: str, power: int, magnitude: Decimal | None, lang: str = "en") -> str:
-    """One unit as text. magnitude None means singular (as in "/hour")."""
     plural = magnitude is not None and abs(magnitude) != 1
     if is_currency(atom):
         text = atom[1:]
@@ -619,6 +600,5 @@ def atom_text(atom: str, power: int, magnitude: Decimal | None, lang: str = "en"
 
 
 def all_words() -> list[str]:
-    """Unit words for autocomplete."""
     words = set(SYMBOLS) | set(NAMES)
     return sorted(w for w in words if len(w) > 1 and w.isalpha())

@@ -1,9 +1,6 @@
-"""Turning values into the text shown in the results column."""
-
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, localcontext
-from fractions import Fraction
 
 from . import units as U
 from .currency import ZERO_DECIMALS
@@ -12,21 +9,39 @@ from .numbers import separators
 from .ukrainian import CITY_NAMES
 from .values import DateVal, Q, Value
 
-# The answers column shortens big numbers: $386,800,000.00 shows as $386.8M.
 SHORT_FROM = Decimal(10) ** 6
 SHORT_SCALES = {
     "en": ((Decimal(10) ** 12, "T"), (Decimal(10) ** 9, "B"), (SHORT_FROM, "M")),
     "uk": ((Decimal(10) ** 12, " трлн"), (Decimal(10) ** 9, " млрд"), (SHORT_FROM, " млн")),
 }
-# Month names as they follow a day number: "10 листопада".
 MONTHS_EN = (
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December",
-)  # fmt: skip
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
 MONTHS_UK = (
-    "січня", "лютого", "березня", "квітня", "травня", "червня",
-    "липня", "серпня", "вересня", "жовтня", "листопада", "грудня",
-)  # fmt: skip
+    "січня",
+    "лютого",
+    "березня",
+    "квітня",
+    "травня",
+    "червня",
+    "липня",
+    "серпня",
+    "вересня",
+    "жовтня",
+    "листопада",
+    "грудня",
+)
 
 
 @dataclass(frozen=True)
@@ -35,8 +50,8 @@ class FormatOptions:
     max_decimals: int = 3
     money_decimals: int = 2
     time_24h: bool = True
-    lang: str = "en"  # unit names, month names and where currency symbols go
-    this_year: int | None = None  # dates in other years show the year; None reads the clock
+    lang: str = "en"
+    this_year: int | None = None
 
 
 def format_number(x: Decimal, opts: FormatOptions, decimals: int | None = None) -> str:
@@ -53,7 +68,6 @@ def format_number(x: Decimal, opts: FormatOptions, decimals: int | None = None) 
     rounding = ROUND_HALF_EVEN if decimals is None else ROUND_HALF_UP
     with localcontext() as ctx:
         if x:
-            # Allow the whole part, the requested decimal places, and a rounding carry.
             ctx.prec = max(ctx.prec, x.adjusted() + places + 2)
         q = x.quantize(quantum, rounding=rounding)
     if q.is_zero():
@@ -75,20 +89,18 @@ def format_sci(x: Decimal, opts: FormatOptions) -> str:
 
 
 def format_short(x: Decimal, opts: FormatOptions) -> str | None:
-    """386,800,000 as 386.8M, or None when the number isn't big enough to shorten."""
     if not x.is_finite() or abs(x) < SHORT_FROM:
         return None
     three = replace(opts, max_decimals=3)
     if abs(x) >= Decimal(10) ** 15:
         return format_sci(x, three)
     for size, suffix in SHORT_SCALES.get(opts.lang, SHORT_SCALES["en"]):
-        if abs(x) >= size - size / 2000:  # 999,999,999 rounds to 1B, not 1,000M
+        if abs(x) >= size - size / 2000:
             return format_number(x / size, three) + suffix
     return None
 
 
 def format_value(v: Value, opts: FormatOptions, short: bool = False) -> str:
-    """`short` is for the answers column: big numbers as 386.8M."""
     if isinstance(v, DateVal):
         return format_date(v, opts)
     return format_q(v, opts, short)
@@ -138,6 +150,8 @@ def _special(q: Q, opts: FormatOptions) -> str | None:
     if q.fmt == "sci":
         return format_sci(x, opts)
     if q.fmt == "fraction":
+        from fractions import Fraction
+
         f = Fraction(x).limit_denominator(10000)
         if f.denominator == 1:
             return str(f.numerator)
@@ -147,7 +161,7 @@ def _special(q: Q, opts: FormatOptions) -> str | None:
     if q.fmt == "char":
         code = q.unicode_code_point()
         if code is None:
-            return None  # arithmetic can carry the display hint to a non-character value
+            return None
         char = chr(code)
         return char if char.isprintable() and not char.isspace() else f"U+{code:04X}"
     if q.fmt == "text":
@@ -159,7 +173,7 @@ def _special(q: Q, opts: FormatOptions) -> str | None:
         data = q.packed_bytes()
         return "0x" + data.hex().upper() if data is not None else None
     if x != x.to_integral_value() or x.adjusted() > 40:
-        return None  # int(1e999999) alone takes a minute
+        return None
     n = int(x)
     sign = "-" if n < 0 else ""
     n = abs(n)

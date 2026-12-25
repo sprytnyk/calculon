@@ -1,5 +1,3 @@
-"""Calculation messages with their arguments kept separate for translation."""
-
 from dataclasses import dataclass
 
 

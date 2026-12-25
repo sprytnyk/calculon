@@ -1,5 +1,3 @@
-"""Rules the timeline answers rely on, checked on many random dates."""
-
 import random
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -18,7 +16,6 @@ def _wall(dt: datetime) -> datetime:
 
 
 def test_time_left_matches_the_real_gap() -> None:
-    """The short answer is the gap cut to whole hours (a day or more) or whole minutes."""
     rng = random.Random(1)
     for _ in range(3000):
         tz = rng.choice(ZONES)
@@ -38,7 +35,7 @@ def test_nights_end_at_check_out() -> None:
     rates = RateTable()
     for _ in range(3000):
         tz = rng.choice(ZONES)
-        base = datetime(2026, 10, 20 if rng.random() < 0.5 else 1, tzinfo=tz)  # DST on 25 Oct
+        base = datetime(2026, 10, 20 if rng.random() < 0.5 else 1, tzinfo=tz)
         a = base + timedelta(minutes=rng.randrange(20 * 1440))
         n = rng.randint(1, 10)
 

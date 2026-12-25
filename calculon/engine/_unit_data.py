@@ -1,5 +1,3 @@
-"""Unit definitions from Pint. Regenerate with python -m scripts.make_unit_data."""
-
 UNIT_DATA = {
     "acre": ((("[length]", 2),), 4046.8564224),
     "bar": ((("[length]", -1), ("[mass]", 1), ("[time]", -2)), 100000000.0),

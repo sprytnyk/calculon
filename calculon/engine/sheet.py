@@ -1,14 +1,9 @@
-"""Evaluate a whole sheet, line by line."""
-
 import logging
 import re
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 
-from .currency import RateTable
-from .diagnostics import Diagnostic, DiagnosticError
-from .format import FormatOptions, format_value
-from .interpreter import (
+from .classification import (
     AGGREGATES,
     SOFT,
     SYMBOL_OPERATORS,
@@ -18,14 +13,15 @@ from .interpreter import (
     Context,
     Item,
     ParseError,
-    aggregate,
     classify,
-    evaluate_tokens,
-    tokenize_line,
-    unsupported_date_in_range,
     var_key,
 )
+from .currency import RateTable
+from .diagnostics import Diagnostic, DiagnosticError
+from .format import FormatOptions, format_value
+from .interpreter import evaluate_tokens, tokenize_line, unsupported_date_in_range
 from .lexer import QUOTED_HEX_RE, Tok
+from .operations import aggregate
 from .timeline import (
     DIRECTIVE_RE,
     Timeline,
@@ -43,21 +39,15 @@ HEADING_RE = re.compile(r"^\s*#(\s|$)")
 DIVIDER_RE = re.compile(r"^\s*-{3,}\s*$")
 LABEL_RE = re.compile(r"^(?P<label>[^:=\n]*[^\W\d_][^:=\n]*?):(?=\s|$)")
 ASSIGN_RE = re.compile(r"^(?P<lead>\s*)(?P<name>[^\W\d][\w ]*?)\s*(?P<op>\+=|-=|=)(?!=)\s*")
-# "1. ", "1) " and "• " start a list item; a bare "3 " too, but only before "name ="
-# since a variable name can't start with a digit. "-" and "*" stay operators.
 LIST_MARK_RE = re.compile(
     r"^\s*(?:(?:\d+[.)]|•)\s+(?=\S)|\d+\s+(?=[^\W\d][\w ]*?\s*(?:\+=|-=|=)(?!=)))"
 )
-# an operator at the very start continues the answer on the line just above, as typing does
-# in Soulver; "-200" too, so a plain negative number under an answer needs a label
 CONTINUE_RE = re.compile(r"^\s*(\+|-|−|\*|/|×|÷|\^)")
-# how Soulver writes a reference into exported text: "[$1 000,00](line2) − 200"
 QUOTED_TEXT_RE = re.compile(rf'{QUOTED_HEX_RE.pattern}|"[^"]*(?:"|$)|[“”][^”]*(?:”|$)')
 SHEET_MARKUP_RE = re.compile(
     rf"{QUOTED_TEXT_RE.pattern}|\[[^\]\n]*\]\((?P<reference>line\d+)\)|(?P<comment>//)"
 )
 
-# highlight classes
 SPAN_CLASSES = {
     "num": "number",
     "cur": "unit",
@@ -87,15 +77,15 @@ INPUT_WARNINGS = {
 
 @dataclass
 class LineResult:
-    kind: str = "empty"  # empty heading divider comment value text unfinished
+    kind: str = "empty"
     value: Value | None = None
     text: str = ""
     diagnostic: Diagnostic | None = None
     spans: list[tuple[int, int, str]] = field(default_factory=list)
-    aggregate: str = ""  # a line like total, average or total of #food: "sum", "avg"...
-    of_tag: bool = False  # the aggregate works on tagged lines, not the lines above
-    short: str = ""  # the answer as the answers column shows it, when shorter: $386.8M
-    hints: list[tuple[int, int, str]] = field(default_factory=list)  # variables' values
+    aggregate: str = ""
+    of_tag: bool = False
+    short: str = ""
+    hints: list[tuple[int, int, str]] = field(default_factory=list)
 
     @property
     def error(self) -> str:
@@ -103,7 +93,6 @@ class LineResult:
 
     @property
     def is_total(self) -> bool:
-        """A total of the lines above: bold, and it starts a new block."""
         return bool(self.aggregate) and not self.of_tag
 
 
@@ -140,7 +129,7 @@ def evaluate_sheet(
                 res = _evaluate_line(raw, ctx, opts, timeline, note_at=note_at)
                 if res.kind == "divider":
                     timeline = None
-        except Exception:  # noqa: BLE001 - one bad line must never break the sheet
+        except Exception:
             log.debug("line failed: %r", raw, exc_info=True)
             res = LineResult(kind="text", diagnostic=Diagnostic("internal calculation error"))
         results.append(res)
@@ -153,8 +142,6 @@ def evaluate_sheet(
 def _sheet_total(
     values: list[Value | None], rates: RateTable
 ) -> tuple[Q | None, Diagnostic | None]:
-    """Add up the sheet's money. With no money, add up the most common kind of unit,
-    or plain numbers when no answer has a unit."""
     quantities = [value for value in values if isinstance(value, Q)]
     if not quantities:
         return None, None
@@ -163,7 +150,7 @@ def _sheet_total(
         return aggregate("sum", money or quantities, rates), None
     except CalcError as exc:
         return None, exc.diagnostic
-    except ArithmeticError:  # 9e999999 + 9e999999 overflows
+    except ArithmeticError:
         return None, None
 
 
@@ -175,13 +162,11 @@ def _evaluate_directive(
     opts: FormatOptions,
     note_at: int | None,
 ) -> tuple[LineResult, Timeline | None]:
-    """@from <date> starts a timeline; @to [<date>] ends it."""
     at = m.start("word") - 1
-    # blank out the directive so the rest keeps its columns for highlighting
     rest = raw[:at] + " " * (m.end() - at) + raw[m.end() :]
     block = len(ctx.block)
     res = _evaluate_line(rest, ctx, opts, note_at=note_at)
-    del ctx.block[block:]  # keep @from/@to out of inline totals
+    del ctx.block[block:]
     res.spans.insert(0, (at, m.end(), "keyword"))
     if res.kind == "unfinished":
         return res, timeline
@@ -196,7 +181,7 @@ def _evaluate_directive(
         start = "від" if m.group("word").lower() == "до" else "from"
         _no_answer(res, Diagnostic("no @{0} above", (start,)))
     elif timeline.cursor is None or elapsed is None:
-        _no_answer(res, None)  # @from already shows the error
+        _no_answer(res, None)
     elif res.kind in ("empty", "comment"):
         res.kind = "value"
         res.value = timeline.cursor
@@ -205,7 +190,6 @@ def _evaluate_directive(
     elif isinstance(given, DateVal) and given.has_date:
         value, shown, over = time_left(timeline.cursor, given)
         res.value = value
-        # days and hours keep the answer short; hovering over @to shows it exactly
         short = shown if not given.has_time else short_time(shown)
         res.text = left_text(_format(short, opts), over, opts.lang)
         full = left_text(_format(shown if shown.mag else short, opts), over, opts.lang)
@@ -223,7 +207,6 @@ def _no_answer(res: LineResult, diagnostic: Diagnostic | None) -> None:
 
 
 def _expression_tokens(body: str, offset: int, ctx: Context, res: LineResult) -> list[Tok] | None:
-    """Mark input warnings and return the tokens the calculator can use."""
     tokens = tokenize_line(body, ctx)
     has_unsupported_date = any(token.kind == "INVALID_DATE" for token in tokens)
     date_error = has_unsupported_date and (
@@ -247,8 +230,6 @@ def _expression_tokens(body: str, offset: int, ctx: Context, res: LineResult) ->
 
 
 def _note_at(line: str, ctx: Context) -> int | None:
-    """Return the position of the comma that starts a trailing note, as in
-    "coffee $5, daily", or None when the line has no note."""
     if "//" in line:
         comment_at = next(
             (match.start() for match in SHEET_MARKUP_RE.finditer(line) if match["comment"]),
@@ -271,7 +252,6 @@ def _note_at(line: str, ctx: Context) -> int | None:
     ):
         return None
 
-    # Only check the suffix. A rejected note must leave the sheet's units untouched.
     items = classify(tokenize_line(line[suffix_start:], ctx), ctx, remember_units=False)
     note_at = None
     words_seen = False
@@ -303,7 +283,6 @@ def _evaluate_line(
             comment_at = m.start()
             break
         if reference := m["reference"]:
-            # Replace the Soulver label with spaces so the reference keeps its column.
             start, end = m.span("reference")
             replacement = " " * (start - m.start()) + reference + " "
             line = line[: m.start()] + replacement + line[m.end() :]
@@ -359,7 +338,6 @@ def _evaluate_line(
         offset += m.end()
         body = line[offset:]
     if op == "=" and not body.strip():
-        # "food =" with nothing after it names the subtotal, as in Soulver
         tok = Tok("WORD", "subtotal", len(line), len(line))
         items = [Item("kw", "subtotal", tok, tok)]
     else:
@@ -369,12 +347,11 @@ def _evaluate_line(
                 ctx.invalidate_var(var_name)
             return res
         items = classify(tokens, ctx)
-    # each variable's value as the line sees it, before an assignment changes it
     seen = {id(it): ctx.variables.get(it.key) for it in items if it.kind == "var"}
-    plain: set[int] = set()  # "if", "to", "in" in prose: not coloured as keywords
+    plain: set[int] = set()
     moves = timeline if labelled and not var_name else None
-    skipped: set[int] = set()  # what the maths left out, as in the 4 of "4 Car $200"
-    continues = offset == 0 and CONTINUE_RE.match(line) is not None  # no label, name, list mark
+    skipped: set[int] = set()
+    continues = offset == 0 and CONTINUE_RE.match(line) is not None
     _evaluate_items(res, items, var_name, op, ctx, opts, plain, skipped, continues, moves)
     if res.kind != "value":
         if var_name:
@@ -428,7 +405,6 @@ def _evaluate_items(
     if last.kind == "op" and last.key in SYMBOL_OPERATORS:
         res.kind = "unfinished"
         return
-    # a line starting with an operator continues from the answer just above it
     above = ctx.line_values[-1] if ctx.line_values else None
     continued = continues and above is not None and meaningful[0].kind == "op"
     if continued:
@@ -450,11 +426,10 @@ def _evaluate_items(
         else:
             value = evaluate_tokens(meaningful, ctx, plain, skipped)
         if continued and all(id(it) in skipped for it in meaningful[1:]):
-            # "- milk" under $10 is a note, not $10 again
             res.kind = "text"
             return
         if timeline is not None and not res.is_total:
-            value = timeline.advance(value, ctx.rates)  # a labelled duration moves it
+            value = timeline.advance(value, ctx.rates)
     except DiagnosticError as exc:
         function_call = len(meaningful) > 1 and (
             meaningful[0].kind == "fn" and meaningful[1].key == "("
@@ -472,7 +447,7 @@ def _evaluate_items(
         return
     try:
         text = format_value(value, opts)
-    except ArithmeticError, ValueError:  # 1e999999 as % overflows while formatting
+    except ArithmeticError, ValueError:
         _no_answer(res, Diagnostic("number too large"))
         return
     if var_name:
@@ -483,10 +458,10 @@ def _evaluate_items(
     with suppress(ArithmeticError, ValueError):
         if (short := format_value(value, opts, short=True)) != text:
             res.short = short
-    line = len(ctx.line_values)  # the line being worked out
+    line = len(ctx.line_values)
     if res.is_total:
         ctx.block = []
-    elif not res.of_tag:  # its tagged lines are in the block already
+    elif not res.of_tag:
         ctx.block.append(line)
     for i, it in enumerate(items):
         if it.kind == "tag" and not (i and items[i - 1].key == "of"):
@@ -496,9 +471,6 @@ def _evaluate_items(
 
 
 def _aggregate_of(items: list[Item]) -> tuple[str, bool]:
-    """What a line like total or average works out ("sum", "avg"...), or "" if it isn't
-    one, and whether it works on tagged lines, as "total of #food" does. "total of 3; 4"
-    isn't one: it adds up numbers of its own."""
     if not items or items[0].kind != "kw" or items[0].key not in AGGREGATES:
         return "", False
     kind = AGGREGATES[items[0].key]

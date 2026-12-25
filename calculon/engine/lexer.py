@@ -1,5 +1,3 @@
-"""Split a line into tokens."""
-
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -13,26 +11,25 @@ from .values import MAX_PACKED_BYTES
 
 @dataclass
 class Tok:
-    kind: str  # NUM INVALID_NUMBER UNFINISHED_NUMBER WORD OP CUR DATE TIME TAG
+    kind: str
     text: str
     start: int
     end: int
-    value: object = None  # Decimal for NUM, tuple for DATE/TIME, code for CUR
-    scale: str | None = None  # scale suffix attached to a number ("k", "M", "bn")
-    fmt: str | None = None  # display format for numeric literals
-    cls: str = ""  # filled in by the interpreter: num, unit, currency, var, kw, fn, noise
+    value: object = None
+    scale: str | None = None
+    fmt: str | None = None
+    cls: str = ""
     byte_width: int | None = None
 
 
 SCALES = {
     "k": Decimal(10) ** 3,
     "K": Decimal(10) ** 3,
-    "к": Decimal(10) ** 3,  # Cyrillic, as in 5к
+    "к": Decimal(10) ** 3,
     "К": Decimal(10) ** 3,
     "M": Decimal(10) ** 6,
     "G": Decimal(10) ** 9,
     "T": Decimal(10) ** 12,
-    # money only
     "m": Decimal(10) ** 6,
     "b": Decimal(10) ** 9,
     "B": Decimal(10) ** 9,
@@ -77,7 +74,6 @@ def tokenize(line: str, number_style: str = "comma_dot") -> list[Tok]:
         if c.isspace():
             i += 1
             continue
-        # A quoted hex conversion yields a number. Other double-quoted text is a note.
         if c in "\"'" and (quoted := QUOTED_HEX_RE.match(line, i)):
             toks.append(_encoded_text(quoted))
             i = quoted.end()
@@ -88,7 +84,6 @@ def tokenize(line: str, number_style: str = "comma_dot") -> list[Tok]:
                 close = n - 1
             i = close + 1
             continue
-        # tags
         if c == "#" and i + 1 < n and line[i + 1].isalnum():
             m = re.compile(r"#[\w-]+").match(line, i)
             assert m
@@ -113,7 +108,6 @@ def tokenize(line: str, number_style: str = "comma_dot") -> list[Tok]:
             i = tok.end
             if tok.kind != "NUM":
                 continue
-            # attached scale suffix: 2.5k, 5к, $5m, 7bn
             m = re.compile(r"(bn|tn|[kKкКMGTmbBt])(?![\w])").match(line, i)
             if m:
                 tok.scale = m.group(1)
@@ -121,9 +115,7 @@ def tokenize(line: str, number_style: str = "comma_dot") -> list[Tok]:
                 tok.text = line[tok.start : tok.end]
                 i = m.end()
             continue
-        # currency prefix symbols: $, US$, €, ...
         sym = next((s for s in _PREFIX_SYMS if line.startswith(s, i)), None)
-        # "zł" etc. must not be part of a longer word
         if (
             sym
             and not (sym[0].isalpha() and i > 0 and line[i - 1].isalnum())
@@ -136,7 +128,6 @@ def tokenize(line: str, number_style: str = "comma_dot") -> list[Tok]:
             toks.append(Tok("CUR", "$", i, i + 1, "$"))
             i += 1
             continue
-        # 20², (1 + 2)³: a power. "m²" never gets here, the word takes its ²
         if c in "²³":
             if toks and (toks[-1].kind == "NUM" or toks[-1].text == ")"):
                 toks.append(Tok("OP", "^", i, i + 1))
@@ -153,7 +144,6 @@ def tokenize(line: str, number_style: str = "comma_dot") -> list[Tok]:
             toks.append(Tok("OP", op, i, i + len(op)))
             i += len(op)
             continue
-        # anything else (emoji, stray symbols) is skipped
         i += 1
     return toks
 
@@ -179,7 +169,6 @@ def _encoded_text(match: re.Match[str]) -> Tok:
 
 
 _NUM_PREFIX = re.compile(r"0([xX]|[bB](?=[\d_.,])|[oO](?=\d|_|[^\w]|$))[\w.,]*")
-# Include unsupported separators in pasted numbers so validation sees the whole number.
 _NUMBER_PUNCTUATION = ".,٫٬，．"
 _DECIMAL_RUN = rf"[\d_{_NUMBER_PUNCTUATION}]+"
 _NUM_PART = re.compile(rf"{_DECIMAL_RUN}(?:['’ʼ](?=\d){_DECIMAL_RUN})*")
@@ -258,7 +247,6 @@ def _number(line: str, i: int, group: str, point: str) -> Tok:
             incomplete = False
         else:
             normalized += exp_text
-        # Punctuation after the exponent cannot start a second decimal in the same run.
         tail = _NUM_PART.match(line, end)
         tail_end = _numeric_end(line, i, tail.end() if tail else end)
         if tail_end > end:
@@ -280,7 +268,6 @@ def _numeric_end(line: str, start: int, end: int) -> int:
         part = _NUM_PART.match(line, space.end())
         assert part
         end = part.end()
-    # A comma can be punctuation in a sentence, as in "500, what is ...".
     if (
         end > start + 1
         and line[end - 1] == ","

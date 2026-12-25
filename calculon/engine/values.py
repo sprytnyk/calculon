@@ -1,5 +1,3 @@
-"""Values and arithmetic."""
-
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
@@ -14,7 +12,7 @@ if TYPE_CHECKING:
 
 
 class CalcError(DiagnosticError, ValueError):
-    """Raised for anything that cannot be calculated."""
+    pass
 
 
 ZERO = Decimal(0)
@@ -24,15 +22,6 @@ MAX_PACKED_BYTES = 4096
 
 @dataclass(frozen=True)
 class Q:
-    """A number with optional units.
-
-    pct: the value is a percentage; mag holds the fraction (10% -> 0.1).
-    fmt: how to display the number, for example "hex", "char", or "fraction".
-    parts: for durations built from several pieces ("3 months 5 days"), the pieces as
-        ((unit, amount), ...); mag/units hold the combined value in the largest unit.
-    byte_width: number of bytes before conversion, including leading zero bytes.
-    """
-
     mag: Decimal
     units: U.Units = ()
     pct: bool = False
@@ -45,7 +34,6 @@ class Q:
         return not self.units
 
     def unicode_code_point(self) -> int | None:
-        """Return a whole number in the Unicode range, excluding surrogates."""
         x = self.mag
         if self.units or self.pct or not x.is_finite() or not 0 <= x <= 0x10FFFF:
             return None
@@ -54,11 +42,9 @@ class Q:
         return int(x)
 
     def packed_bytes(self) -> bytes | None:
-        """Read a nonnegative integer as bytes, most significant byte first."""
         mag = self.mag
         if self.units or self.pct or not mag.is_finite() or mag < 0:
             return None
-        # Reject huge exponents before int() expands them.
         if mag.adjusted() >= 3 * MAX_PACKED_BYTES or mag != mag.to_integral_value():
             return None
         number = int(mag)
@@ -112,7 +98,6 @@ def compatible(a: U.Units, b: U.Units) -> bool:
 
 
 def convert(q: Q, target: U.Units, rates: RateTable) -> Q:
-    """Convert q into the target units (dimensions must match)."""
     if q.units == target:
         return q
     if not compatible(q.units, target):
@@ -128,7 +113,6 @@ def convert(q: Q, target: U.Units, rates: RateTable) -> Q:
     src_cur = _cur_atoms(q.units)
     dst_cur = _cur_atoms(target)
     if src_cur:
-        # Pair currencies by power: the dimensions match, so there is one per power.
         for (sa, sp), (da, _dp) in zip(
             sorted(src_cur, key=lambda x: x[1]), sorted(dst_cur, key=lambda x: x[1]), strict=False
         ):
@@ -141,7 +125,6 @@ def convert(q: Q, target: U.Units, rates: RateTable) -> Q:
 
 
 def simplify(q: Q, rates: RateTable) -> Q:
-    """Cancel units of the same kind (hours/days, EUR/USD)."""
     units = U.normalize(q.units)
     mag = q.mag
     changed = True
@@ -152,7 +135,6 @@ def simplify(q: Q, rates: RateTable) -> Q:
                 b, pb = units[j]
                 if U.dimensionality(a) != U.dimensionality(b):
                     continue
-                # convert b into a
                 if U.is_currency(a):
                     try:
                         f = rates.rate(b[1:], a[1:])
@@ -172,7 +154,6 @@ def simplify(q: Q, rates: RateTable) -> Q:
 
 
 def _winner(a: U.Units, b: U.Units) -> U.Units:
-    """Units for a + b: larger unit for same kind, last used for currencies."""
     if len(a) == 1 and len(b) == 1:
         (ua, pa), (ub, pb) = a[0], b[0]
         if U.is_currency(ua) or U.is_currency(ub):
@@ -187,10 +168,10 @@ def add(a: Value, b: Value, rates: RateTable, sign: int = 1) -> Value:
         return _date_add(a, b, sign)
     if a.pct and b.pct:
         return Q(a.mag + sign * b.mag, pct=True)
-    if b.pct:  # 200 + 10%
+    if b.pct:
         return Q(a.mag * (ONE + sign * b.mag), a.units, fmt=a.fmt)
     if a.pct:
-        if b.unitless:  # 30% + 0.4 = 70%
+        if b.unitless:
             return Q(a.mag + sign * b.mag, pct=True)
         return Q(b.mag * (ONE + sign * a.mag), b.units)
     if a.unitless or b.unitless:
@@ -221,14 +202,13 @@ def mul(a: Value, b: Value, rates: RateTable) -> Q:
     a, b = _need_q(a), _need_q(b)
     if a.pct and b.pct:
         return Q(a.mag * b.mag, pct=True)
-    if a.pct or b.pct:  # 50% × 30 = 15
+    if a.pct or b.pct:
         return Q(a.mag * b.mag, a.units + b.units)
-    # $30 × 4 days: money times a bare duration reads as $30/day × 4 days.
     for m, t in ((a, b), (b, a)):
         if is_money(m) and t.is_time() and not t.parts:
             return Q(m.mag * t.mag, m.units)
     q = simplify(Q(a.mag * b.mag, a.units + b.units, fmt=a.fmt or b.fmt), rates)
-    if _money_squared(q):  # as in Soulver: $5 × €5 = €25, the right-hand currency wins
+    if _money_squared(q):
         money = ((_currency(b) or _currency(a), _money_side(q.units)),)
         return Q(a.mag * b.mag, money, fmt=a.fmt or b.fmt)
     return q
@@ -258,7 +238,7 @@ def power(a: Value, b: Value) -> Q:
         if exp != exp.to_integral_value():
             raise CalcError("unit powers must be whole numbers")
         units = tuple((u, p * int(exp)) for u, p in a.units)
-        if _money_squared(Q(a.mag, units)):  # as in Soulver: $5^2 = $25
+        if _money_squared(Q(a.mag, units)):
             units = ((_currency(a), _money_side(units)),)
     else:
         units = ()
@@ -274,7 +254,7 @@ def power(a: Value, b: Value) -> Q:
                 mag = Decimal(f"{mag:.15g}")
     except (InvalidOperation, OverflowError, ZeroDivisionError) as exc:
         raise CalcError("can't calculate that power") from exc
-    if not mag.is_finite():  # 0^-1 gives Infinity without an error
+    if not mag.is_finite():
         raise CalcError("division by zero" if a.mag == 0 else "can't calculate that power")
     return Q(mag, units)
 
@@ -294,13 +274,11 @@ def negate(a: Value) -> Q:
 
 
 def _money_squared(q: Q) -> bool:
-    """USD² and the like: money times money, which means nothing as a unit."""
     powers = [p for u, p in q.units if U.is_currency(u)]
     return sum(p for p in powers if p > 0) > 1 or sum(p for p in powers if p < 0) < -1
 
 
 def _money_side(units: U.Units) -> int:
-    """1 for money on top ($25), -1 for money underneath (0.04/USD)."""
     return 1 if sum(p for u, p in units if U.is_currency(u)) > 0 else -1
 
 
@@ -341,7 +319,6 @@ def to_relativedelta(q: Q) -> relativedelta:
     for unit, amount in q.time_parts():
         field_, mult = _REL_FIELDS[unit]
         kw[field_] = kw.get(field_, 0) + float(amount) * mult
-    # relativedelta needs whole years/months; spill fractions into days.
     days_extra = 0.0
     for field_, per in (("years", 365.2425), ("months", 30.436875)):
         if field_ in kw and kw[field_] != int(kw[field_]):
@@ -355,16 +332,11 @@ def to_relativedelta(q: Q) -> relativedelta:
     return relativedelta(**ints) + relativedelta(seconds=timedelta(**rest).total_seconds())
 
 
-CHECK_OUT = time(12)  # a night ends at check-out time the next day
-NIGHT_STARTS = time(6)  # arriving at 01:00 still counts as the night before
+CHECK_OUT = time(12)
+NIGHT_STARTS = time(6)
 
 
 def add_nights(a: DateVal, b: Q, night_before: bool = True) -> DateVal | None:
-    """11 Nov 14:00 + 2 nights = 13 Nov 12:00: hotel nights end at check-out, not 24 h later.
-
-    night_before: arriving before 06:00 counts as the night before. Off when the time
-    isn't a real arrival (a timeline that started at an implied midnight).
-    """
     parts = b.time_parts()
     nights = sum((amount for unit, amount in parts if unit == "night"), ZERO)
     if not (a.has_date and a.has_time) or nights <= 0 or nights != int(nights):
@@ -394,11 +366,9 @@ def _date_add(a: Value, b: Value, sign: int) -> Value:
 
 
 def date_diff(start: DateVal, end: DateVal, absolute: bool = False) -> Q:
-    """Duration from start to end, as parts like '3 weeks 5 days'."""
     from dateutil.relativedelta import relativedelta
 
     a, b = start.dt, end.dt
-    # March 5, 10:00 - 11:30: a time on its own is on the same day as the date
     if start.has_date and not end.has_date:
         b = b.replace(year=a.year, month=a.month, day=a.day)
     elif end.has_date and not start.has_date:

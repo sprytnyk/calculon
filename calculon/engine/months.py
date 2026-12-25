@@ -1,5 +1,3 @@
-"""English and Ukrainian month names accepted in calculations."""
-
 MONTHS = {
     m: i + 1
     for i, names in enumerate(

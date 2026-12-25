@@ -1,5 +1,3 @@
-"""Generate the conversion data for the linear units Calculon understands."""
-
 from pathlib import Path
 
 from calculon.engine import units
@@ -56,10 +54,7 @@ def main() -> None:
             checked += 1
 
     TARGET.write_text(
-        '"""Unit definitions from Pint. Regenerate with python -m scripts.make_unit_data."""\n'
-        "\n"
-        f"UNIT_DATA = {mapping_code(data)}\n"
-        f"\nFACTOR_OVERRIDES = {mapping_code(overrides)}\n",
+        f"UNIT_DATA = {mapping_code(data)}\n\nFACTOR_OVERRIDES = {mapping_code(overrides)}\n",
         encoding="utf-8",
     )
     print(f"Wrote {len(data)} units and checked {checked} conversion pairs.")

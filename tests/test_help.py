@@ -6,7 +6,7 @@ from calculon.engine import FormatOptions, evaluate_sheet
 from calculon.engine.interpreter import FUNCTIONS, ROUNDERS
 from calculon.engine.numbers import NUMBER_STYLES, number_sample
 from calculon.help_sheet import read_help
-from tests.test_engine import CONFIG, RATES
+from tests.engine_data import CONFIG, RATES
 
 
 @pytest.mark.parametrize("lang", ["en", "uk"])
@@ -35,7 +35,6 @@ def test_help_examples_keep_their_values_in_every_format(lang: str, style: str) 
 
 
 def test_ukrainian_help_uses_no_english_words() -> None:
-    """Formula words in the Ukrainian help are Ukrainian; function names may stay Latin."""
     text = read_help("uk", "space_comma")
     opts = FormatOptions(number_style="space_comma", lang="uk")
     res = evaluate_sheet(text, RATES, CONFIG, opts)
@@ -52,7 +51,6 @@ def test_ukrainian_help_uses_no_english_words() -> None:
 
 @pytest.mark.parametrize("lang", ["en", "uk"])
 def test_help_line_reference_points_at_the_100_line(lang: str) -> None:
-    """Adding a line above it shifts the numbers; the example must still double 100."""
     text = read_help(lang, "comma_dot")
     res = evaluate_sheet(text, RATES, CONFIG, FormatOptions(lang=lang))
     refs = [
