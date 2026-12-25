@@ -87,7 +87,7 @@ def test_restore_v1_7_1_tabs_and_draft(workspace, tmp_path):
     notes = workspace.root / ".notes"
     notes.mkdir()
     text = "Чернетка 📚\n1 + 2"
-    (notes / f"{uid}.txt").write_text(text, encoding="utf-8")
+    (notes / f"{uid}.txt").write_text(text, encoding="utf-8", newline="")
 
     active = session.restore(workspace, [sheet])
     welcome, draft = workspace.documents
