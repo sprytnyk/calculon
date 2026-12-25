@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QTextCursor
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QMessageBox
 from side_vim import Mode
 from side_vim.keys import control_modifier
@@ -507,6 +507,13 @@ def test_rename_rejects_another_open_sheet_with_different_case(
     assert warnings == ["budget already exists"]
 
 
+def assert_external_edit_reloads(window: MainWindow, rel: str) -> None:
+    changed = QSignalSpy(window.file_watcher.fileChanged)
+    write_later(window, rel, "edited elsewhere")
+    assert changed.wait(3000)
+    assert window.editor.toPlainText() == "edited elsewhere"
+
+
 def test_drop_open_sheet_keeps_pending_edits_and_undo(window) -> None:
     window.store.create_directory("", "Work")
     window.sidebar.rebuild()
@@ -520,6 +527,8 @@ def test_drop_open_sheet_keeps_pending_edits_and_undo(window) -> None:
     assert list(map(Path, window.file_watcher.files())) == [window.store.path("Work/Sheet.txt")]
     window.editor.undo()
     assert window.editor.toPlainText() == ""
+    window.editor.redo()
+    assert_external_edit_reloads(window, "Work/Sheet.txt")
 
 
 def test_drop_directory_updates_inactive_sheet_and_note(window, warnings) -> None:
@@ -567,6 +576,7 @@ def test_rename_open_sheet_and_its_directory(window: MainWindow, monkeypatch) ->
     window.rename(work)
     assert window.current == (SHEET, "Home/Plans.txt")
     assert window.workspace.history[-1] == "Home/Plans.txt"
+    assert_external_edit_reloads(window, "Home/Plans.txt")
 
 
 def test_rename_to_the_same_name_or_failing_changes_nothing(
@@ -583,6 +593,7 @@ def test_rename_to_the_same_name_or_failing_changes_nothing(
     window.rename(rel)
     assert window.current == (SHEET, rel)
     assert warnings == ["disk is read-only"]
+    assert_external_edit_reloads(window, rel)
 
 
 def test_delete_forever_asks_first(window: MainWindow, monkeypatch) -> None:

@@ -1592,7 +1592,8 @@ class MainWindow(QMainWindow):
         if not self.save_current():
             return
         try:
-            new_rel = self.workspace.rename(rel, name)
+            with self._pause_watches(rel):
+                new_rel = self.workspace.rename(rel, name)
         except OSError as exc:
             QMessageBox.warning(self, self.t("rename"), str(exc))
             return
@@ -1607,7 +1608,8 @@ class MainWindow(QMainWindow):
             return
         is_directory = self.store.path(rel).is_dir()
         try:
-            new_rel = self.workspace.move_item(rel, directory, index, unpin=unpin)
+            with self._pause_watches(rel):
+                new_rel = self.workspace.move_item(rel, directory, index, unpin=unpin)
         except OSError as exc:
             QMessageBox.warning(self, self.t("move_item"), str(exc))
             return
@@ -1630,11 +1632,9 @@ class MainWindow(QMainWindow):
             self._watch_sheet_file()
         self.sidebar.rebuild(selection=selection)
 
-    def trash(self, rel: str) -> None:
-        if not self.save_current():
-            return
+    @contextlib.contextmanager
+    def _pause_watches(self, rel: str):
         target = self.store.path(rel)
-        neighbor = self.sidebar.directory_neighbor(rel)
         paused = []
         for watcher in (self.sidebar.watcher, self.file_watcher):
             paths = [
@@ -1646,13 +1646,20 @@ class MainWindow(QMainWindow):
                 watcher.removePaths(paths)
                 paused.append((watcher, paths))
         try:
-            try:
+            yield
+        finally:
+            for watcher, paths in paused:
+                existing = [p for p in paths if Path(p).exists()]
+                if existing:
+                    watcher.addPaths(existing)
+
+    def trash(self, rel: str) -> None:
+        if not self.save_current():
+            return
+        neighbor = self.sidebar.directory_neighbor(rel)
+        try:
+            with self._pause_watches(rel):
                 self.workspace.trash(rel)
-            finally:
-                for watcher, paths in paused:
-                    existing = [p for p in paths if Path(p).exists()]
-                    if existing:
-                        watcher.addPaths(existing)
         except OSError as exc:
             QMessageBox.warning(self, self.t("move_to_trash"), str(exc))
             return
