@@ -1,5 +1,3 @@
-"""Accept the report's temporary sheets directory and mark packaged startup phases."""
-
 import os
 from time import monotonic_ns
 

@@ -1,11 +1,10 @@
-"""Build temporary copies with startup probes and time how long until answers first appear."""
-
 import os
 import selectors
 import shutil
 import subprocess
 import sys
 import time
+from itertools import pairwise
 from pathlib import Path
 
 PHASES = (
@@ -23,7 +22,7 @@ PHASES = (
     "From show() to painted answers",
 )
 BOOT_PHASES = ("Native bootloader (diagnostic)", "Embedded Python startup (diagnostic)")
-SOURCE_SUFFIXES = {".py", ".txt", ".spec", ".svg", ".ttf", ".png", ".ico", ".icns", ".json"}
+SOURCE_SUFFIXES = {".py", ".txt", ".spec", ".qss", ".svg", ".ttf", ".png", ".ico", ".icns", ".json"}
 
 
 def copy_packaged_sources(root: Path, target: Path) -> None:
@@ -55,7 +54,6 @@ def copy_packaged_sources(root: Path, target: Path) -> None:
 def add_probes(
     path: Path, replacements: dict[str, str], *, after: str = "", before: str = ""
 ) -> None:
-    """Put the markers at the same places in both revisions. Raise ValueError if one is missing."""
     source = path.read_text(encoding="utf-8")
     prefix, separator, body = source.partition(after) if after else ("", "", source)
     if after and not separator:
@@ -71,7 +69,6 @@ def add_probes(
 
 
 def instrument(source: Path) -> None:
-    # Apply the same instrumentation to the scratch copies, including older revisions.
     shutil.copyfile(Path(__file__).with_name("startup_probe.py"), source / "startup_trace.py")
     (source / "startup_hook.py").write_text(
         'from startup_trace import mark\nmark("runtime_hooks")\n', encoding="utf-8"
@@ -132,15 +129,16 @@ def instrument(source: Path) -> None:
         },
         after="def _run_gui() -> int:",
     )
+    widgets = source / "calculon" / "ui" / "editor_widgets.py"
     add_probes(
-        source / "calculon" / "ui" / "editor.py",
+        widgets if widgets.exists() else widgets.with_name("editor.py"),
         {
-            "    def paintEvent(self, event) -> None:  # noqa: N802\n        ed = self.editor": (
-                "    def paintEvent(self, event) -> None:  # noqa: N802\n"
+            "    def paintEvent(self, event) -> None:": (
+                "    def paintEvent(self, event) -> None:\n"
                 "        self._paint_results(event)\n"
                 "        from startup_trace import record_answers\n"
                 "        record_answers(self.editor)\n\n"
-                "    def _paint_results(self, event) -> None:\n        ed = self.editor"
+                "    def _paint_results(self, event) -> None:"
             )
         },
         after="class ResultsArea(QWidget):",
@@ -287,7 +285,6 @@ def durations(points: dict[str, int]) -> dict[str, float]:
         result[BOOT_PHASES[0]] = ms("spawn", "python_start")
         result[BOOT_PHASES[1]] = ms("python_start", "runtime_hooks")
         hooks = [point for point in points if point.startswith("pyi_rth_")] + ["entry"]
-        for start, finish in zip(hooks, hooks[1:], strict=False):
-            # Bootloader lines are timestamped when the parent reads them.
+        for start, finish in pairwise(hooks):
             result[f"Runtime hook {start} (diagnostic)"] = max(0, ms(start, finish))
     return result

@@ -1,5 +1,3 @@
-"""Compare the current Calculon tree with a local commit using one Python environment."""
-
 import argparse
 import json
 import os
@@ -11,6 +9,8 @@ import sys
 import tarfile
 import tempfile
 import time
+from collections.abc import Callable
+from functools import partial
 from importlib.util import find_spec
 from pathlib import Path
 from xml.etree import ElementTree
@@ -243,6 +243,19 @@ def make_rates_cache(source: Path) -> str:
     return json.dumps({"fetched_at": time.time(), "table": rates})
 
 
+def _measure_pair[T](
+    paths: tuple[Path, Path], samples: int, trial: Callable[[Path], T]
+) -> dict[Path, list[T]]:
+    timings: dict[Path, list[T]] = {path: [] for path in paths}
+    for path in paths:
+        trial(path)
+    for sample in range(samples):
+        order = paths if sample % 2 == 0 else reversed(paths)
+        for path in order:
+            timings[path].append(trial(path))
+    return timings
+
+
 def measure_startup(
     base: Path, scratch: Path, samples: int, display: dict[str, str]
 ) -> list[tuple[str, str, str]]:
@@ -256,15 +269,14 @@ def measure_startup(
         ("Median desktop startup with existing settings", False),
         ("Median desktop first launch", True),
     ):
-        timings = {source: [] for source in sources}
-        for source in sources:
-            launch(source, scratch, rates_cache, display, first_launch=first_launch)
-        for sample in range(samples):
-            order = sources if sample % 2 == 0 else reversed(sources)
-            for source in order:
-                timings[source].append(
-                    launch(source, scratch, rates_cache, display, first_launch=first_launch)
-                )
+        trial = partial(
+            launch,
+            scratch=scratch,
+            rates_cache=rates_cache,
+            display=display,
+            first_launch=first_launch,
+        )
+        timings = _measure_pair(sources, samples, trial)
         committed = statistics.median(timings[base])
         updated = statistics.median(timings[ROOT])
         rows.append((label, f"{committed:.1f} ms", f"{updated:.1f} ms"))
@@ -293,14 +305,7 @@ def measure_packaged_startup(
                     raise ValueError(f"{bundle} did not create Welcome.txt on first launch")
                 return result
 
-        timings: dict[Path, list[dict[str, float]]] = {}
-        for bundle in bundles:
-            trial(bundle)
-            timings[bundle] = []
-        for sample in range(samples):
-            for bundle in bundles if sample % 2 == 0 else reversed(bundles):
-                timings[bundle].append(trial(bundle))
-        return timings
+        return _measure_pair(bundles, samples, trial)
 
     def rows_for(
         label: str, timings: dict[Path, list[dict[str, float]]], phases: tuple[str, ...]
@@ -342,7 +347,10 @@ def measure_packaged_startup(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Compare the current Calculon tree with a local commit "
+        "using one Python environment."
+    )
     parser.add_argument(
         "--base", default="HEAD", help="local commit to compare against (default HEAD)"
     )

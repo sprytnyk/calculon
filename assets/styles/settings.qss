@@ -1,0 +1,29 @@
+QDialog#settings { background: $sidebar; }
+QListWidget#nav { background: transparent; border: none; outline: 0; }
+QListWidget#nav::item { padding: 7px 9px; margin: 1px 0; border-radius: 8px;
+                         border: 1px solid transparent; color: $text; }
+QListWidget#nav::item:selected { background: $selection;
+                                  border-color: $selected_border; }
+QListWidget#nav::item:hover:!selected { background: $surface; }
+QWidget#page { background: $bg; }
+QScrollArea#pageScroll { background: $bg; border: none;
+                          border-left: 1px solid $border; }
+QLabel#pageTitle { color: $heading; }
+QLabel#cardTitle { color: $muted; font-weight: 600; }
+QFrame#card { background: $sidebar; border: 1px solid $border;
+               border-top-color: $edge; border-radius: 14px; }
+QFrame#card QLabel { background: transparent; }
+QFrame#card QLineEdit, QFrame#card QComboBox, QFrame#card QAbstractSpinBox {
+    border-color: $field_border; border-radius: 8px; }
+QFrame#card QLineEdit:hover, QFrame#card QComboBox:hover,
+QFrame#card QAbstractSpinBox:hover { border-color: $muted; }
+QFrame#card QLineEdit:focus, QFrame#card QComboBox:focus, QFrame#card QComboBox:on,
+QFrame#card QAbstractSpinBox:focus { border-color: $accent; }
+QFrame#card QComboBox QLineEdit, QFrame#card QAbstractSpinBox QLineEdit { border: none; }
+QLabel#hint { color: $muted; }
+QLabel#code { background: $surface; color: $text; border: 1px solid $border;
+               border-radius: 8px; padding: 8px 10px; }
+QLabel#testResult { color: $muted; }
+QLabel#ligatureSample { color: $operator; background: $bg;
+    border: 1px solid $border; border-radius: 8px; padding: 3px 10px; }
+QFrame#footer { background: $sidebar; border-top: 1px solid $border; }

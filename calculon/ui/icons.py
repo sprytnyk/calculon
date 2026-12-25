@@ -1,8 +1,3 @@
-"""App icons: Phosphor Icons (MIT), duotone style, tinted to the theme.
-
-The SVGs in assets/icons are named after what they do here; SOURCES maps them back.
-"""
-
 from functools import cache, lru_cache
 from pathlib import Path
 
@@ -13,7 +8,6 @@ from PySide6.QtWidgets import QMenu
 
 from ..paths import ARROWS, ICONS
 
-# our name -> Phosphor name, for updating the set later
 SOURCES = {
     "sheet": "file-text",
     "save": "floppy-disk",
@@ -81,44 +75,74 @@ SOURCES = {
 }
 NAMES = frozenset(SOURCES)
 
-# Each icon gets a colour by what it does; the theme supplies the actual shades.
 GROUPS = {
-    "sheet": "blue", "new_sheet": "blue", "help": "blue", "about": "blue", "save": "blue",
-    "directory": "amber", "new_directory": "amber", "open_directory": "amber",
-    "cut": "violet", "copy": "violet", "paste": "violet", "select_all": "violet",
-    "insert_total": "blue", "insert_reference": "blue",
-    "copy_result": "green", "copy_with_results": "green", "refresh": "green", "rates": "green",
+    "sheet": "blue",
+    "new_sheet": "blue",
+    "help": "blue",
+    "about": "blue",
+    "save": "blue",
+    "directory": "amber",
+    "new_directory": "amber",
+    "open_directory": "amber",
+    "cut": "violet",
+    "copy": "violet",
+    "paste": "violet",
+    "select_all": "violet",
+    "insert_total": "blue",
+    "insert_reference": "blue",
+    "copy_result": "green",
+    "copy_with_results": "green",
+    "refresh": "green",
+    "rates": "green",
     "numbers": "amber",
     "language": "green",
-    "undo": "teal", "redo": "teal", "restore": "teal",
-    "search": "cyan", "zoom_in": "cyan", "zoom_out": "cyan", "zoom_reset": "cyan",
-    "pin": "rose", "unpin": "rose",
-    "trash": "red", "empty_trash": "red", "delete_forever": "red", "quit": "red",
-    "new_note": "yellow", "rename": "yellow", "theme_light": "yellow",
+    "undo": "teal",
+    "redo": "teal",
+    "restore": "teal",
+    "search": "cyan",
+    "zoom_in": "cyan",
+    "zoom_out": "cyan",
+    "zoom_reset": "cyan",
+    "pin": "rose",
+    "unpin": "rose",
+    "trash": "red",
+    "empty_trash": "red",
+    "delete_forever": "red",
+    "quit": "red",
+    "new_note": "yellow",
+    "rename": "yellow",
+    "theme_light": "yellow",
     "spell_add": "green",
-    "theme": "indigo", "colours": "violet", "theme_dark": "indigo", "shortcuts": "indigo",
-    "vim": "teal", "focus": "teal",
-    "move": "cyan", "count": "cyan", "scroll": "cyan",
-    "type": "yellow", "operator": "yellow", "line": "yellow",
+    "theme": "indigo",
+    "colours": "violet",
+    "theme_dark": "indigo",
+    "shortcuts": "indigo",
+    "vim": "teal",
+    "focus": "teal",
+    "move": "cyan",
+    "count": "cyan",
+    "scroll": "cyan",
+    "type": "yellow",
+    "operator": "yellow",
+    "line": "yellow",
     "edit_selection": "violet",
-    "delete_back": "red", "delete_forward": "red",
-    "accept": "green", "dismiss": "rose",
-}  # fmt: skip
-ICON_SIZE = 20  # menus and the sidebar
-FILL_OPACITY = "0.3"  # the soft second tone of the duotone icons
+    "delete_back": "red",
+    "delete_forward": "red",
+    "accept": "green",
+    "dismiss": "rose",
+}
+ICON_SIZE = 20
+FILL_OPACITY = "0.3"
 
 _palette: dict[str, str] = {"neutral": "#a3a7b1"}
 
 
 def set_palette(palette: dict[str, str]) -> None:
-    """Called when the theme changes; icons made afterwards use these colours."""
     _palette.clear()
     _palette.update(palette)
 
 
 def show_in_menu(menu: QMenu) -> None:
-    """Show the icons of a right-click menu on macOS too, where Qt hides menu icons by
-    default. The menu bar at the top of the screen still has none, as in other Mac apps."""
     for action in menu.actions():
         action.setIconVisibleInMenu(True)
 
@@ -181,6 +205,4 @@ ARROW_NAMES = ("caret_down", "caret_up")
 
 
 def arrow_file(name: str, color: str) -> Path:
-    """A tinted arrow for dropdowns and number fields. Stylesheets can only show an image
-    file, so scripts/make_arrows.py makes one per theme colour ahead of time."""
     return ARROWS / f"{name}-{color.lstrip('#')}.svg"

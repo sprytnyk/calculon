@@ -1,7 +1,12 @@
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
 
-from .workspace import Document
+from .storage import SheetChangedError, writable
+from .workspace import Document, Workspace
+
+log = logging.getLogger(__name__)
 
 
 class Action(Enum):
@@ -45,3 +50,52 @@ def decide(
     if disk != doc.disk_text:
         return Decision.CONFLICT
     return Decision.WRITE if action == Action.SAVE else Decision.WAIT
+
+
+@dataclass(frozen=True)
+class SyncResult:
+    decision: Decision
+    disk: str | None
+    read_error: OSError | UnicodeDecodeError | None = None
+
+
+class FileSyncService:
+    def __init__(self, workspace: Workspace):
+        self.workspace = workspace
+
+    def sync(
+        self,
+        sheet: Document,
+        text: str,
+        action: Action,
+        conflict: Conflict | None,
+        watch: Callable[[], None],
+    ) -> SyncResult:
+        error = None
+        try:
+            disk = self.workspace.read(sheet)
+        except (FileNotFoundError, UnicodeDecodeError) as exc:
+            error = exc
+            disk = None
+        watch()
+        decision = decide(sheet, text, disk, action, conflict)
+        if decision != Decision.WRITE:
+            return SyncResult(decision, disk, error)
+        file_text = sheet.file_text(text, disk)
+        try:
+            self.workspace.write(sheet, text, disk)
+        except SheetChangedError as exc:
+            if exc.disk_text != file_text:
+                return SyncResult(Decision.CHANGED_AGAIN, exc.disk_text)
+        except OSError:
+            log.exception("could not save sheet %s", sheet.key)
+            raise
+        return SyncResult(Decision.WRITE, file_text)
+
+    def mark_synced(self, sheet: Document, text: str, disk: str | None) -> bool:
+        sheet.disk_text = disk
+        sheet.editor_text = text
+        try:
+            return disk is not None and not writable(self.workspace.path(sheet))
+        except OSError:
+            return True

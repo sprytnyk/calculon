@@ -1,5 +1,3 @@
-"""Main window file actions: outside changes, rename, trash, and the error paths."""
-
 import os
 from pathlib import Path
 
@@ -38,8 +36,6 @@ def answer(monkeypatch: pytest.MonkeyPatch, button: QMessageBox.StandardButton) 
 
 
 def write_later(window: MainWindow, rel: str, text: str) -> str:
-    """Change a sheet as another program would. The time is set by hand, since some
-    file systems keep it to the second or coarser."""
     path = window.store.path(rel)
     later = path.stat().st_mtime + 10
     path.write_text(text, encoding="utf-8")
@@ -50,7 +46,7 @@ def write_later(window: MainWindow, rel: str, text: str) -> str:
 def test_outside_change_reloads_a_saved_sheet(window: MainWindow) -> None:
     rel = window.current[1]
     other = window.store.create_sheet("", "Other")
-    window._file_changed(str(window.store.path(other)))  # not the open sheet: ignored
+    window._file_changed(str(window.store.path(other)))
     window.editor.setPlainText("1 + 1")
     assert window.save_current()
     path = write_later(window, rel, "2 + 2")
@@ -211,7 +207,6 @@ BOM = "\ufeff"
 
 
 def open_bom_sheet(window: MainWindow, text: str, marks: str = BOM) -> str:
-    """Open a sheet that starts with UTF-8 BOMs. Qt drops only the first from the editor."""
     rel = window.store.create_sheet(name="Bom")
     window.store.path(rel).write_text(marks + text, encoding="utf-8")
     window.open_sheet(rel)
@@ -303,7 +298,7 @@ def saved_sheet(window: MainWindow) -> str:
     [
         (False, "same", "save", SAVED, SAVED, False),
         (True, "same", "save", EDITED, EDITED, False),
-        (True, "same", "watch", EDITED, SAVED, False),  # autosave writes it later
+        (True, "same", "watch", EDITED, SAVED, False),
         (False, "changed", "watch", OUTSIDE, OUTSIDE, False),
         (True, "changed", "save", EDITED, OUTSIDE, True),
         (True, "matching", "watch", EDITED, EDITED, False),
@@ -355,7 +350,7 @@ def test_sheet_reconciliation_copy_takes_the_edits_away_from_the_original(
     window._file_changed(write_later(window, rel, OUTSIDE))
     window.save_copy_button.click()
     assert window.current[1] != rel
-    write_later(window, rel, SAVED)  # the original goes back to what Calculon saved
+    write_later(window, rel, SAVED)
 
     window.open_sheet(rel)
     assert window.editor.toPlainText() == SAVED
@@ -380,7 +375,6 @@ def test_sheet_reconciliation_leaves_an_untouched_bom_sheet_unwritten(hidden_she
 def test_sheet_reconciliation_reloads_an_untouched_bom_sheet(hidden_sheet_window) -> None:
     window = hidden_sheet_window
     rel = open_bom_sheet(window, "rent = $900\n")
-    # the second change checks the baseline the first reload recorded
     for text in ("rent = $700\n", "rent = $500\n"):
         window._file_changed(write_later(window, rel, BOM + text))
         assert window.editor.toPlainText() == text
@@ -432,7 +426,7 @@ def test_sheet_reconciliation_reopening_a_sheet_changed_outside_reloads_it(
 
     assert window.current == (SHEET, rel)
     assert window.editor.toPlainText() == OUTSIDE
-    assert not window.editor.document().isUndoAvailable()  # the reload replaced the history
+    assert not window.editor.document().isUndoAvailable()
     assert window.conflict_notice.isHidden()
     assert window.store.read(rel) == OUTSIDE
 
@@ -447,12 +441,12 @@ def test_dropping_the_shown_sheet_never_strands_the_window(
     window = hidden_sheet_window
     rel = saved_sheet(window)
     if how == "trash":
-        unreadable = window.store.create_sheet(name="A unreadable")  # opens first after it
+        unreadable = window.store.create_sheet(name="A unreadable")
         window.store.path(unreadable).write_bytes(UNREADABLE)
         window.trash(rel)
     else:
         destination = tmp_path / "other-sheets"
-        SheetStore(destination).path(rel).write_bytes(UNREADABLE)  # the last sheet opens first
+        SheetStore(destination).path(rel).write_bytes(UNREADABLE)
 
         def accept(dialog):
             dialog.sheets_dir.setText(str(destination))
@@ -460,9 +454,9 @@ def test_dropping_the_shown_sheet_never_strands_the_window(
 
         monkeypatch.setattr(SettingsDialog, "exec", accept)
         window.open_settings()
-    assert any("decode" in warning for warning in warnings)  # the next sheet didn't open
+    assert any("decode" in warning for warning in warnings)
 
-    assert window.editor.isReadOnly()  # the dropped sheet's text can't take edits
+    assert window.editor.isReadOnly()
     assert window.save_current()
     other = window.store.create_sheet(name="Z readable", text="1 + 1")
     window.open_sheet(other)
@@ -583,7 +577,7 @@ def test_rename_to_the_same_name_or_failing_changes_nothing(
     window: MainWindow, monkeypatch, warnings: list[str]
 ) -> None:
     rel = window.current[1]
-    window.rename(rel)  # the fixture's prompt answers with the old name
+    window.rename(rel)
     monkeypatch.setattr(window, "_ask_text", lambda title, default: ("Budget", True))
 
     def fail(*args):
@@ -658,7 +652,6 @@ def test_show_in_directory_opens_the_sheets_directory(window: MainWindow, monkey
     window.store.create_directory("", "Work")
     window.show_in_directory(window.current[1])
     window.show_in_directory("Work")
-    # resolve both sides: macOS links /var to /private/var, Windows has short names like RUNNER~1
     root = window.store.root.resolve()
     assert [Path(p).resolve() for p in opened] == [root, root / "Work"]
 

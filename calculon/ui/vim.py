@@ -1,5 +1,3 @@
-"""What Calculon shows for side-vim's vim mode: the mode label and the keys."""
-
 import sys
 from typing import TYPE_CHECKING
 
@@ -7,7 +5,6 @@ if TYPE_CHECKING:
     from PySide6.QtGui import QKeyEvent
     from side_vim import Mode, VimMode
 
-# what vim shows at the bottom left; Normal mode shows nothing
 LABELS = {
     "insert": "-- INSERT --",
     "visual": "-- VISUAL --",
@@ -27,12 +24,10 @@ def mapped_key(event: QKeyEvent, vim: VimMode) -> str | None:
 
 
 def ctrl(key: str) -> str:
-    """A Ctrl key as side-vim reads it: the physical Control key, also on macOS."""
     return f"⌃{key}" if sys.platform == "darwin" else f"Ctrl+{key}"
 
 
 def previous_word_width(text: str) -> int:
-    """How many Qt positions Ctrl+W removes, including trailing blanks."""
     from side_vim import char_class, split_clusters, utf16_len
 
     start = len(text)
@@ -47,8 +42,6 @@ def previous_word_width(text: str) -> int:
 
 
 def key_sections(*, plain_mode: bool = False) -> list[tuple[str, list[tuple[str, str, str]]]]:
-    """(section translation key, [(icon, translation key, keys)]) for the shortcuts window.
-    It lists the keys side-vim supports, in groups like the app's own shortcuts."""
     hints = [] if plain_mode else [("search", "vim_hint", "K")]
     answer_keys = (
         []

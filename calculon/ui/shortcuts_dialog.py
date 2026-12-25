@@ -1,5 +1,3 @@
-"""Help → Keyboard Shortcuts: every shortcut, read from the menus so the list never drifts."""
-
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QFont, QKeySequence
 from PySide6.QtWidgets import (
@@ -18,12 +16,10 @@ from .vim import key_sections as vim_sections
 
 
 def key_text(seq: QKeySequence | QKeySequence.StandardKey | Qt.Key | str) -> str:
-    """A shortcut as this OS writes it: Ctrl+N here, ⌘N on macOS."""
     return QKeySequence(seq).toString(QKeySequence.SequenceFormat.NativeText)
 
 
 def menu_shortcuts(bar: QMenuBar) -> list[tuple[str, list[tuple[QAction, str]]]]:
-    """(menu title, [(action, shortcut text)]) for each menu, skipping actions without keys."""
     out = []
     for top in bar.actions():
         menu = top.menu()
@@ -45,7 +41,6 @@ type Section = tuple[str, list[tuple[str, str, str]]]
 
 
 def shortcut_sections(bar: QMenuBar, tr, *, plain_mode: bool) -> list[Section]:
-    """(section title, [(icon name, action, keys)]) for the app's own keys, each with an icon."""
     sections = [
         (
             title,
@@ -104,7 +99,6 @@ def shortcut_sections(bar: QMenuBar, tr, *, plain_mode: bool) -> list[Section]:
 def shortcut_parts(
     bar: QMenuBar, tr, vim: bool, *, plain_mode: bool
 ) -> list[tuple[str, list[Section]]]:
-    """(part title, sections) for the general keys, then for vim's keys if vim mode is on."""
     parts = [(tr("shortcuts_general"), shortcut_sections(bar, tr, plain_mode=plain_mode))]
     if vim:
         vim_part = [
@@ -130,16 +124,13 @@ class ShortcutsDialog(QDialog):
         self.setWindowIcon(icons.icon("shortcuts"))
         self.tree = QTreeWidget()
         self.tree.setObjectName("shortcuts")
-        # breathing room: a framed list with padded rows and header
         self.tree.setStyleSheet(
-            """
-            QTreeWidget#shortcuts { border: 1px solid palette(mid); border-radius: 12px;
-                                    padding: 6px 4px; }
-            QTreeWidget#shortcuts::item { padding: 4px 12px; }
-            QTreeWidget#shortcuts QHeaderView::section {
-                padding: 8px 16px; border: none; border-bottom: 1px solid palette(mid);
-                background: transparent; font-weight: 600; }
-            """
+            "QTreeWidget#shortcuts { border: 1px solid palette(mid); border-radius: 12px;"
+            " padding: 6px 4px; }"
+            "QTreeWidget#shortcuts::item { padding: 4px 12px; }"
+            "QTreeWidget#shortcuts QHeaderView::section {"
+            " padding: 8px 16px; border: none; border-bottom: 1px solid palette(mid);"
+            " background: transparent; font-weight: 600; }"
         )
         self.tree.setColumnCount(2)
         self.tree.setHeaderLabels([tr("shortcuts_action"), tr("shortcuts_keys")])
@@ -160,10 +151,10 @@ class ShortcutsDialog(QDialog):
         large.setPointSizeF(bold.pointSizeF() * 1.25)
         parts = shortcut_parts(bar, tr, vim, plain_mode=plain_mode)
         for part, sections in parts:
-            if len(parts) > 1:  # show part titles only when there are two parts
+            if len(parts) > 1:
                 self._heading(part, large, 48)
             for title, rows in sections:
-                self._heading(title, bold, 36)  # taller, to leave space above each section
+                self._heading(title, bold, 36)
                 for icon, text, keys in rows:
                     item = QTreeWidgetItem([text, keys])
                     item.setIcon(0, icons.icon(icon))
@@ -178,7 +169,6 @@ class ShortcutsDialog(QDialog):
         layout.setSpacing(14)
         layout.addWidget(self.tree)
         layout.addWidget(buttons)
-        # as wide as the longest row, which depends on the language and the font
         tree = self.tree
         columns = tree.sizeHintForColumn(0) + tree.sizeHintForColumn(1)
         scrollbar = tree.verticalScrollBar().sizeHint().width()

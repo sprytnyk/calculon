@@ -1,8 +1,3 @@
-# -*- mode: python ; coding: utf-8 -*-
-# Build with: uv run pyinstaller calculon.spec --clean --noconfirm
-# Linux and Windows get dist/calculon/ with its dependencies already unpacked.
-# macOS gets dist/Calculon.app. CALCULON_TARGET_ARCH picks x86_64 or arm64 there
-# (default: the interpreter's).
 import os
 import re
 import sys
@@ -21,6 +16,7 @@ datas = [
     ("assets/icons/*.svg", "assets/icons"),
     ("assets/icons/LICENSE.txt", "assets/icons"),
     ("assets/arrows/*.svg", "assets/arrows"),
+    ("assets/styles/*.qss", "assets/styles"),
     ("calculon/help/*.txt", "calculon/help"),
 ]
 
@@ -48,7 +44,7 @@ exe_options = dict(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=not MACOS,  # UPX breaks the code signature macOS needs
+    upx=not MACOS,
     upx_exclude=[],
     console=False,
     disable_windowed_traceback=True,
@@ -63,7 +59,6 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, **exe_options)
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=not MACOS, name="calculon")
 
 if MACOS:
-    # macOS wants plain numbers here, so a test build's 0.0.0.dev0+... becomes 0.0.0
     version_file = Path("calculon/_version.py").read_text()
     version = re.search(r'"(\d+(?:\.\d+)*)', version_file).group(1)
     app = BUNDLE(

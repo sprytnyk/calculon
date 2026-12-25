@@ -1,5 +1,3 @@
-"""Help → About: the version, the credits, and a check for a newer release, like Chrome's."""
-
 import math
 
 from PySide6.QtCore import QElapsedTimer, QRectF, Qt, QTimer
@@ -14,14 +12,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, net
+from .. import __version__
+from ..repositories.releases import ReleaseRepository
 from ..updates import LATEST_URL, MAX_BYTES, Newer, Result, read_latest
 from .theme import Theme
 
-TURN_MS = 1568  # one full turn of the whole arc
-CYCLE_MS = 1333  # the arc grows, then shrinks, once per cycle
-GROW = 250  # degrees the arc grows by
-SHORTEST = 20  # degrees the arc never shrinks below
+TURN_MS = 1568
+CYCLE_MS = 1333
+GROW = 250
+SHORTEST = 20
 
 
 def _ease(x: float) -> float:
@@ -29,8 +28,6 @@ def _ease(x: float) -> float:
 
 
 class Spinner(QWidget):
-    """A circle that turns while its arc grows and shrinks, like Chrome's spinner."""
-
     def __init__(self, colour: str, parent: QWidget | None = None):
         super().__init__(parent)
         self.colour = QColor(colour)
@@ -40,16 +37,16 @@ class Spinner(QWidget):
         self._timer.setInterval(16)
         self._timer.timeout.connect(self.update)
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
+    def showEvent(self, event: QShowEvent) -> None:
         self._clock.start()
         self._timer.start()
         super().showEvent(event)
 
-    def hideEvent(self, event: QHideEvent) -> None:  # noqa: N802
+    def hideEvent(self, event: QHideEvent) -> None:
         self._timer.stop()
         super().hideEvent(event)
 
-    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+    def paintEvent(self, event: QPaintEvent) -> None:
         ms = self._clock.elapsed() if self._clock.isValid() else 0
         cycle, phase = divmod(ms / CYCLE_MS, 1)
         head = _ease(min(phase * 2, 1)) * GROW
@@ -62,16 +59,23 @@ class Spinner(QWidget):
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         p.setPen(pen)
         box = QRectF(self.rect()).adjusted(width, width, -width, -width)
-        # Qt counts angles anticlockwise in 1/16 degree; Chrome's spinner turns clockwise
         p.drawArc(box, -math.floor(start * 16), -math.floor((head - tail + SHORTEST) * 16))
 
 
 class AboutDialog(QDialog):
-    def __init__(self, tr, theme: Theme, icon: QPixmap, parent: QWidget | None = None):
+    def __init__(
+        self,
+        tr,
+        theme: Theme,
+        icon: QPixmap,
+        parent: QWidget | None = None,
+        *,
+        releases: ReleaseRepository | None = None,
+    ):
         super().__init__(parent)
         self.t = tr
         self.theme = theme
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)  # drops a check still running
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(tr("about"))
 
         picture = QLabel()
@@ -101,19 +105,17 @@ class AboutDialog(QDialog):
         layout.addLayout(top)
         layout.addWidget(buttons)
 
-        self._net = QNetworkAccessManager(self)
+        self.releases = (
+            releases if releases is not None else ReleaseRepository(QNetworkAccessManager(self))
+        )
         self.check()
 
     def check(self) -> None:
-        reply = self._net.get(net.request(LATEST_URL))
-        reply.finished.connect(lambda: self.finished_check(reply))
+        self.releases.fetch(LATEST_URL, self.finished_check)
 
     def finished_check(self, reply: QNetworkReply) -> None:
-        reply.deleteLater()
-        if reply.error() != QNetworkReply.NetworkError.NoError:
-            self.show_result("failed")
-        else:
-            self.show_result(read_latest(bytes(reply.read(MAX_BYTES).data()), __version__))
+        body = self.releases.read(reply, MAX_BYTES)
+        self.show_result(read_latest(body, __version__) if body is not None else "failed")
 
     def show_result(self, result: Result) -> None:
         self.spinner.hide()

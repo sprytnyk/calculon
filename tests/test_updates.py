@@ -1,5 +1,3 @@
-"""Reading GitHub's latest-release reply."""
-
 import json
 
 import pytest
@@ -16,9 +14,9 @@ def reply(tag: object) -> bytes:
     [
         ("v0.4.0", "0.3.0", Newer("0.4.0")),
         ("v0.4.0", "0.4.0", "up_to_date"),
-        ("v0.4.0", "0.5.0", "up_to_date"),  # running a build newer than the release
-        ("v0.10.0", "0.9.0", Newer("0.10.0")),  # numbers, not text
-        ("v0.4.0", "0.0.0.dev0+v0.4.0.3.g71d4a69", Newer("0.4.0")),  # untagged build
+        ("v0.4.0", "0.5.0", "up_to_date"),
+        ("v0.10.0", "0.9.0", Newer("0.10.0")),
+        ("v0.4.0", "0.0.0.dev0+v0.4.0.3.g71d4a69", Newer("0.4.0")),
     ],
 )
 def test_compares_versions(latest: str, current: str, result: object) -> None:
@@ -31,7 +29,7 @@ def test_compares_versions(latest: str, current: str, result: object) -> None:
         b"",
         b"<html>rate limited</html>",
         b"[]",
-        b'{"message": "Not Found"}',  # no releases yet
+        b'{"message": "Not Found"}',
         reply(None),
         reply("nightly"),
     ],

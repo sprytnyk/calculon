@@ -1,9 +1,8 @@
-"""Main window."""
-
 import contextlib
 import logging
 import sys
 import threading
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -37,7 +36,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QGridLayout,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLayout,
     QMainWindow,
@@ -52,16 +50,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..controllers.spelling import SpellingController
+from ..controllers.workspace import WorkspaceController
 from ..engine import SheetResult, format_value
 from ..engine.format import MONTHS_EN, MONTHS_UK, format_time
-from ..file_sync import Action, Conflict, Decision, decide
-from ..help_sheet import read_help
-from ..paths import FONTS, data_dir
+from ..file_sync import Action, Conflict, Decision
+from ..paths import FONTS
 from ..rates import RatesService
+from ..repositories.settings import SettingsRepository
 from ..sessions import Session
-from ..settings import Settings, open_settings, own_words_file, read_bool
+from ..settings import Settings, WindowState, expanded_directories
 from ..spelling import AUTOMATIC_SPELLING, SpellChecker, Status, probe
-from ..storage import NotRegularFile, SheetChangedError, SheetStore, writable
+from ..storage import NotRegularFile, SheetStore
 from ..translations import LANGUAGES, tr
 from ..workspace import EXTERNAL, FILES, HELP, NOTE, SHEET, TRASHED, Document, Workspace, inside
 from . import icons
@@ -70,7 +70,6 @@ from .directory_dialog import directory_error
 from .editor import EDIT_MENU, KIND_ORDER, SheetEdit, sheet_text
 from .find_bar import FindBar
 from .panes import PaneKeys
-from .shortcuts_dialog import ShortcutsDialog, key_text
 from .sidebar import DIRECTORY, Sidebar
 from .tabs import Tabs, title
 
@@ -82,7 +81,7 @@ SAVE_DELAY_MS = 500
 class ClickLabel(QLabel):
     clicked = Signal()
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+    def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
 
@@ -99,32 +98,46 @@ def load_fonts() -> str:
 
 class MainWindow(QMainWindow):
     spelling_probed = Signal(object)
-    spelling_loaded = Signal(object)  # a SpellChecker, from the thread that loads it
+    spelling_loaded = Signal(object)
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        window_settings: SettingsRepository | None = None,
+        open_workspace: Callable[
+            [str], tuple[WorkspaceController, list[str]]
+        ] = WorkspaceController.open,
+    ) -> None:
         super().__init__()
-        # main() passes what choose_sheets_directory() returned: the settings file may not
-        # hold the chosen directory if Calculon can't write to it
         self.settings = settings or Settings.load()
+        self.window_settings = (
+            window_settings if window_settings is not None else SettingsRepository()
+        )
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self.settings.always_on_top)
         self.theme = themes.resolve(self.settings.theme, self.settings.colours)
         themes.apply(QApplication.instance(), self.theme)
         self.font_family = load_fonts()
-        self.workspace, sheets = Workspace.open(self.settings.sheets_dir)
-        self.session = Session(self.store.root, data_dir())
+        self._open_workspace = open_workspace
+        self.controller, sheets = open_workspace(self.settings.sheets_dir)
         self._views: dict[Document, QTextDocument] = {}
         self._closing: Document | None = None
         self._dirty = False
         self._sheet_conflict: Conflict | None = None
         self._qt_translator: QTranslator | None = None
         self._focus = False
-        self._sidebar_before_focus = True  # whether to show the sidebar when focus mode ends
+        self._sidebar_before_focus = True
 
         self.rates = RatesService(self.settings.rates_sources(), self)
         self.rates.changed.connect(self._engine_changed)
         self.rates.status_changed.connect(self._update_rates_label)
 
-        self.sidebar = Sidebar(self.store, self.t, populate=False)
+        self.sidebar = Sidebar(
+            self.controller.sidebar,
+            self.t,
+            expanded=expanded_directories(self.window_settings),
+            populate=False,
+        )
         self.editor = SheetEdit(self.theme, plain_mode=self.settings.plain_mode)
         self._actions: dict[str, QAction] = {}
         self._editor_focused = False
@@ -174,7 +187,6 @@ class MainWindow(QMainWindow):
         self.splitter.addWidget(self.sidebar)
         self.splitter.addWidget(right)
         self.splitter.setStretchFactor(1, 1)
-        # Only the toggle hides the sidebar. Dragging the divider stops at its minimum width.
         self.splitter.setCollapsible(0, False)
         self.splitter.setSizes([230, 770])
         self.splitter.setHandleWidth(1)
@@ -186,7 +198,6 @@ class MainWindow(QMainWindow):
         self.rates_label = ClickLabel()
         self.rates_label.setTextFormat(Qt.TextFormat.PlainText)
         self.rates_label.clicked.connect(lambda: self._actions["refresh_rates"].trigger())
-        # vim mode: the mode at the far left and unfinished keys at the right, as in vim
         self.vim_mode_label = QLabel()
         self.vim_mode_label.setObjectName("vimMode")
         self.vim_mode_label.hide()
@@ -194,13 +205,9 @@ class MainWindow(QMainWindow):
         self.vim_pending_label = QLabel()
         self.vim_pending_label.setObjectName("vimPending")
         self.vim_pending_label.hide()
-        # The total sits in the middle of the window. The two sides get the same width,
-        # so the total stays put when the vim labels or the rates text change.
         status = QGridLayout()
         status.setContentsMargins(0, 0, 0, 0)
-        # no gaps: the grid drops one beside an empty column, which would move the total
         status.setHorizontalSpacing(0)
-        # in the status bar, so you can still click it while the sidebar is hidden
         self.sidebar_button = QToolButton()
         self.sidebar_button.setObjectName("sidebarButton")
         self.sidebar_button.clicked.connect(lambda: self._actions["toggle_sidebar"].trigger())
@@ -211,7 +218,6 @@ class MainWindow(QMainWindow):
         left.addLayout(self._command_layout, 1)
         left.addStretch()
         status.addWidget(self.total_label, 0, 1)
-        # a short note like "Copied $30.00" shows in the total's place for a moment
         self.message_label = QLabel()
         self.message_label.setObjectName("statusMessage")
         self.message_label.hide()
@@ -228,7 +234,6 @@ class MainWindow(QMainWindow):
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
             side.setLayout(layout)
-            # Long side labels may clip, but must never push the total off centre.
             side.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             status.addWidget(side, 0, column)
         status.setColumnStretch(0, 1)
@@ -245,7 +250,6 @@ class MainWindow(QMainWindow):
         self.editor.vim_sheet_history.connect(self._jump_sheet_history)
         self.editor.vim_tab.connect(self._vim_tab)
         self.editor.vim_indent.connect(self._indent_selection)
-        # vim mode's Ctrl+W h/l between the sheet list, the sheet and its answers
         self.pane_keys = PaneKeys(self.sidebar, self.editor, self)
         self.pane_keys.command_requested.connect(self._open_vim_command)
         self.pane_keys.pending_changed.connect(
@@ -294,16 +298,14 @@ class MainWindow(QMainWindow):
         self.spell_status: Status | None = None
         self._spell_probing = False
         self._open_settings_after_probe = False
-        self._spell: SpellChecker | None = None
-        self._spell_loading = False
-        self._spell_closed = False
+        self.spelling = SpellingController(self.editor, self.spelling_loaded.emit)
         self._missing_english_notice: tuple[str, str | None] | None = None
         self.spelling_probed.connect(self._spelling_probed)
         self.spelling_loaded.connect(self._spelling_loaded)
 
         QGuiApplication.styleHints().colorSchemeChanged.connect(self._system_theme_changed)
         QApplication.instance().focusChanged.connect(self._update_editor_actions)
-        self.apply_settings()  # sets the theme first, then builds the menus with its icons
+        self.apply_settings()
         self._restore_window()
         self._open_initial(sheets)
         self.editor.setFocus()
@@ -314,21 +316,16 @@ class MainWindow(QMainWindow):
     def t(self, key: str, **kw) -> str:
         return tr(self.settings.language, key, **kw)
 
-    def _directory_error(self, directory: str, exc: OSError) -> str:
-        return directory_error(self.settings.language, directory, exc)
-
     def _restore_window(self) -> None:
-        qs = open_settings()
-        geo = qs.value("window/geometry")
-        if geo is not None:
-            self.restoreGeometry(geo)
+        state = WindowState.load(self.window_settings)
+        if state.geometry is not None:
+            self.restoreGeometry(state.geometry)
         else:
             self.resize(1000, 680)
-        state = qs.value("window/splitter")
-        if state is not None:
-            self.splitter.restoreState(state)
-        self.set_sidebar_visible(read_bool(qs.value("window/sidebar", True)))
-        self.set_focus_mode(read_bool(qs.value("window/focus", False)))
+        if state.splitter is not None:
+            self.splitter.restoreState(state.splitter)
+        self.set_sidebar_visible(state.sidebar)
+        self.set_focus_mode(state.focus)
 
     def _open_initial(self, sheets: list[str], *, switching: bool = False) -> None:
         active = self.session.restore(self.workspace, sheets)
@@ -340,29 +337,16 @@ class MainWindow(QMainWindow):
         if active and self._activate(active):
             return
         last = "" if switching else self.settings.last_sheet
-        for attempt in range(2):
-            if attempt:
-                sheets = self.store.all_sheets()
-            if last and last in sheets:
-                rel = last
-            elif pinned := self.store.pinned():
-                rel = pinned[0].rel
-            elif sheets:
-                rel = sheets[0]
-            else:
-                break
-            try:
-                text = self.store.read(rel)
-            except FileNotFoundError:
-                continue
-            except (OSError, UnicodeDecodeError) as exc:
-                QMessageBox.warning(self, self.t("app_name"), str(exc))
-                break
-            self._load(self.workspace.sheet(rel), text)
-            return
+        try:
+            initial = self.workspace.initial_sheet(sheets, last)
+        except (OSError, UnicodeDecodeError) as exc:
+            QMessageBox.warning(self, self.t("app_name"), str(exc))
+        else:
+            if initial is not None:
+                self._load(*initial)
+                return
         self.open_help()
 
-    # menu text key -> icon name, where they differ
     ICONS = {
         "close_tab": "close",
         "next_tab": "caret_down",
@@ -402,8 +386,7 @@ class MainWindow(QMainWindow):
         act = QAction(self.t(key), menu)
         name = self.ICONS.get(key, key)
         if name in icons.NAMES:
-            act.setProperty("icon_name", name)  # the shortcuts window shows it for every item
-            # checkable items keep their tick instead: Fusion hides it behind an icon
+            act.setProperty("icon_name", name)
             if not checkable:
                 act.setIcon(icons.icon(name))
         if shortcut is not None:
@@ -415,7 +398,6 @@ class MainWindow(QMainWindow):
         act.triggered.connect(self.editor.dismiss_cursor_hint)
         act.triggered.connect(slot)
         menu.addAction(act)
-        # Register on a widget as well so shortcuts work with the menu bar hidden.
         shortcut_owner = self.editor if editor_only else self
         if editor_only:
             act.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
@@ -438,11 +420,11 @@ class MainWindow(QMainWindow):
         mac = sys.platform == "darwin"
         m = bar.addMenu(self.t("menu_file"))
         self._action(m, "new_note", lambda: self.new_note(), standard_key.New)
-        self._action(m, "new_sheet", lambda: self.new_sheet(self.sidebar.current_directory()))
+        self._action(m, "new_sheet", lambda: self.new_sheet())
         self._action(
             m,
             "new_directory",
-            lambda: self.new_directory(self.sidebar.current_directory()),
+            lambda: self.new_directory(),
             "Ctrl+Shift+N",
         )
         close_key = "Ctrl+Shift+W" if self.settings.vim_mode and not mac else "Ctrl+W"
@@ -489,7 +471,6 @@ class MainWindow(QMainWindow):
         m = bar.addMenu(self.t("menu_view"))
         act = self._action(m, "always_on_top", self._toggle_always_on_top, checkable=True)
         act.setChecked(self.settings.always_on_top)
-        # The pin shows the state because Fusion draws an icon instead of a tick.
         act.setIcon(icons.icon("pin" if self.settings.always_on_top else "unpin"))
         m.addSeparator()
         sub = m.addMenu(icons.icon("theme"), self.t("theme"))
@@ -529,7 +510,7 @@ class MainWindow(QMainWindow):
         act = self._action(m, "toggle_sidebar", self.set_sidebar_visible, "Ctrl+\\", checkable=True)
         act.setChecked(not self.sidebar.isHidden())
         self.sidebar_button.setIcon(icons.icon("sidebar"))
-        keys = key_text(act.shortcut())
+        keys = act.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
         self.sidebar_button.setToolTip(f"{self.t('shortcuts_sidebar')} ({keys})")
         act = self._action(m, "focus_mode", self.set_focus_mode, "Ctrl+Shift+F", checkable=True)
         act.setChecked(self._focus)
@@ -550,7 +531,6 @@ class MainWindow(QMainWindow):
         self.editor.menu_actions = {key: self._actions[key] for group in EDIT_MENU for key in group}
 
         m = bar.addMenu(self.t("menu_help"))
-        # Qt maps Ctrl to Command on macOS; Cmd+? belongs to the system Help menu.
         self._action(m, "help_sheet", self.open_help, "Ctrl+Shift+H" if mac else "F1")
         self._action(
             m,
@@ -576,7 +556,6 @@ class MainWindow(QMainWindow):
 
     def _update_editor_actions(self) -> None:
         focus = self.focusWidget()
-        # While navigating the menus, use the focus of the pane that opened them.
         if not isinstance(focus, (QMenu, QMenuBar)):
             self._editor_focused = focus is self.editor
         for action in self.editor.actions():
@@ -584,11 +563,10 @@ class MainWindow(QMainWindow):
 
     def event(self, event: QEvent) -> bool:
         if event.type() == QEvent.Type.WindowActivate:
-            # Focus can move while the window is inactive without emitting focusChanged.
             self._update_editor_actions()
         return super().event(event)
 
-    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if obj is self.conflict_notice and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
             actions = self._conflict_actions
             buttons = (self.reload_from_disk_button, self.save_copy_button, self.overwrite_button)
@@ -606,10 +584,8 @@ class MainWindow(QMainWindow):
             elif event.type() == QEvent.Type.Hide:
                 self.vim_mode_label.setVisible(bool(self.vim_mode_label.text()))
         if event.type() == QEvent.Type.Paint and obj is self.editor.viewport():
-            # Start the probe after the editor's first paint.
             obj.removeEventFilter(self)
             QTimer.singleShot(0, self, self._start_spelling_probe)
-        # Handle shortcuts here so pressing one while a menu is open also closes it.
         if isinstance(obj, QMenu) and event.type() in (
             QEvent.Type.ShortcutOverride,
             QEvent.Type.KeyPress,
@@ -631,7 +607,7 @@ class MainWindow(QMainWindow):
         function_key = Qt.Key.Key_F1.value <= event.key() <= Qt.Key.Key_F35.value
         chord = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
         if not (mods & (chord | Qt.KeyboardModifier.MetaModifier) or function_key):
-            return None  # plain letters pick menu items by their underlined letter
+            return None
         pressed = QKeySequence(event.keyCombination())
         for action in self._actions.values():
             if action.isEnabled() and any(
@@ -665,8 +641,6 @@ class MainWindow(QMainWindow):
             if self.vim_command_bar:
                 self.vim_command_bar.hide()
             self.pane_keys.reset()
-        self.sidebar.tree.vim_selection = s.vim_mode
-        self.sidebar.tree.viewport().update()
         self._update_save_conflict_notice()
         self.reload_from_disk_button.setText(self.t("reload_from_disk"))
         self.save_copy_button.setText(self.t("save_copy"))
@@ -715,7 +689,6 @@ class MainWindow(QMainWindow):
         self.vim_command_bar.open(source)
 
     def _load_qt_translation(self) -> None:
-        """Qt's own texts (Close, OK, Cancel, Yes, No) in the UI language."""
         app = QApplication.instance()
         if app is None:
             return
@@ -767,21 +740,22 @@ class MainWindow(QMainWindow):
             if not self.save_current():
                 return
             try:
-                workspace, sheets = Workspace.open(new.sheets_dir)
+                controller, sheets = self._open_workspace(new.sheets_dir)
             except OSError as exc:
                 QMessageBox.warning(
-                    self, self.t("settings_title"), self._directory_error(new.sheets_dir, exc)
+                    self,
+                    self.t("settings_title"),
+                    directory_error(self.settings.language, new.sheets_dir, exc),
                 )
                 new.sheets_dir = self.settings.sheets_dir
                 directory_changed = False
             else:
                 if not self._save_session():
                     return
-                self.workspace = workspace
-                self.session = Session(self.store.root, data_dir())
+                self.controller = controller
                 self.editor.setReadOnly(True)
                 self.session_error.hide()
-                self.sidebar.set_store(self.store)
+                self.sidebar.set_controller(controller.sidebar)
         self.settings = new
         self.settings.save()
         self.rates.set_sources(new.rates_sources())
@@ -831,8 +805,6 @@ class MainWindow(QMainWindow):
         self._actions["toggle_sidebar"].setChecked(visible)
 
     def set_focus_mode(self, on: bool) -> None:
-        """Hide the menu bar, the sidebar and the rates date, so only the sheet and its total show.
-        When focus mode ends, the sidebar comes back if it was open before."""
         if on and not self._focus:
             self._sidebar_before_focus = not self.sidebar.isHidden()
             self.set_sidebar_visible(False)
@@ -865,7 +837,6 @@ class MainWindow(QMainWindow):
         geometry = self.normalGeometry()
         state = self.windowState()
         focus = self.focusWidget()
-        # Changing window flags can hide the widget; preserve its placement and state.
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self.settings.always_on_top)
         self.setWindowState(Qt.WindowState.WindowNoState)
         self.setGeometry(geometry)
@@ -922,7 +893,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 log.exception("couldn't check which spelling dictionaries are available")
                 status = Status(library=False)
-            with contextlib.suppress(RuntimeError):  # Qt may have deleted the window
+            with contextlib.suppress(RuntimeError):
                 self.spelling_probed.emit(status)
 
         threading.Thread(target=probe_in_background, name="spelling-discovery", daemon=True).start()
@@ -932,7 +903,7 @@ class MainWindow(QMainWindow):
         show_settings = self._open_settings_after_probe
         self._open_settings_after_probe = False
         self._set_spelling_status(status)
-        if self._spell_closed or not self.isVisible():
+        if self.spelling.closed or not self.isVisible():
             return
         if show_settings:
             self._show_settings()
@@ -981,60 +952,27 @@ class MainWindow(QMainWindow):
                 max(bounds.top(), min(frame.top(), bounds.bottom() - frame.height() + 1)),
             )
 
-        # Qt sizes the dialog when it opens.
         QTimer.singleShot(0, warning, center)
         warning.exec()
         warning.deleteLater()
 
     def _apply_spelling(self) -> None:
-        status = self.spell_status
-        if (
-            self._spell_closed
-            or not self.settings.spell_check
-            or status is None
-            or not status.available
-        ):
-            self.editor.set_spell_checker(None)
-            return
-        sources = status.selected(self.settings.spell_english)
-        if self._spell is not None and self._spell.sources == sources:
-            self.editor.set_spell_checker(self._spell)
-            return
-        self.editor.set_spell_checker(None)
-        if self._spell_loading:
-            return
-        # Load Hunspell in the background. Windows opens its checker on the UI thread
-        # when it checks the first word.
-        self._spell_loading = True
-        own, vocabulary = own_words_file(), self.editor.vocabulary
-
-        def load() -> None:
-            checker = SpellChecker.load(sources, own, vocabulary)
-            try:
-                self.spelling_loaded.emit(checker)
-            except RuntimeError:  # the window closed meanwhile
-                checker.close()
-
-        threading.Thread(target=load, name="spelling", daemon=True).start()
+        self.spelling.apply(
+            self.spell_status, self.settings.spell_check, self.settings.spell_english
+        )
 
     def _spelling_loaded(self, checker: SpellChecker) -> None:
-        self._spell_loading = False
-        if self._spell_closed:
-            checker.close()
-            return
-        status = self.spell_status
-        assert status is not None
-        sources = status.selected(self.settings.spell_english)
-        if checker.sources != sources:
-            checker.close()
-        else:
-            previous = self._spell
-            if previous is not None:
-                checker.ignored.update(previous.ignored)
-                checker.own.update(previous.own)
-                previous.close()
-            self._spell = checker
-        self._apply_spelling()
+        self.spelling.loaded(checker, self.spell_status, self.settings.spell_english)
+        if not self.spelling.closed:
+            self._apply_spelling()
+
+    @property
+    def workspace(self) -> Workspace:
+        return self.controller.workspace
+
+    @property
+    def session(self) -> Session:
+        return self.controller.session
 
     @property
     def store(self) -> SheetStore:
@@ -1109,19 +1047,6 @@ class MainWindow(QMainWindow):
         elif count <= self.tabs.count():
             self.tabs.setCurrentIndex(count - 1)
 
-    def _read_tab(self, doc: Document) -> str | None:
-        if doc.kind == HELP:
-            try:
-                return read_help(self.settings.language, self.settings.number_style)
-            except OSError:
-                return ""
-        try:
-            return self.workspace.read(doc)
-        except FileNotFoundError:
-            if doc.kind == EXTERNAL and doc in self._views:
-                return None
-            raise
-
     def _activate(
         self,
         doc: Document,
@@ -1134,7 +1059,7 @@ class MainWindow(QMainWindow):
             self.sidebar.select(*self.current)
             return False
         try:
-            text = self._read_tab(doc)
+            text = self.controller.read_tab(doc, self.settings, already_open=doc in self._views)
         except NotRegularFile as exc:
             self.show_message(self.t("not_regular_file", path=exc), 5000)
             return False
@@ -1202,10 +1127,6 @@ class MainWindow(QMainWindow):
     def new_note(self, directory: str | None = None) -> None:
         if not self.save_current():
             return
-        if directory is None:
-            directory = self.sidebar.current_directory()
-            if self._active and self._active.kind == NOTE and not directory:
-                directory = self._active.directory
         self._load(self.workspace.new_note(directory), "")
         self.editor.setFocus()
 
@@ -1245,8 +1166,6 @@ class MainWindow(QMainWindow):
 
     def _jump_sheet_history(self, forward: bool) -> None:
         for index, rel in self.workspace.history_entries(forward):
-            if not self.store.path(rel).is_file():
-                continue
             doc = self.workspace.sheet(rel)
             if self._activate(doc, keep=True, history_index=index):
                 self.editor.setFocus()
@@ -1282,7 +1201,7 @@ class MainWindow(QMainWindow):
         name = ""
         try:
             if not tab.target:
-                directory = self.workspace.note_directory(tab.directory)
+                directory = self.workspace.creation.destination(tab.directory)
                 prompt = self.t("save_in", directory=directory or self.store.root.name)
                 name, ok = self._ask_text(prompt, self.t("untitled"))
                 if not ok or not name.strip():
@@ -1375,24 +1294,22 @@ class MainWindow(QMainWindow):
         text = sheet_text(self.editor.document())
         self._dirty = text != sheet.editor_text
         try:
-            disk = self.workspace.read(sheet)
-        except (FileNotFoundError, UnicodeDecodeError) as exc:
-            if feedback and not self._dirty:
-                self.show_message(str(exc), 5000)
-            disk = None
+            result = self.controller.files.sync(
+                sheet, text, action, self._sheet_conflict, self._watch_sheet_file
+            )
         except OSError as exc:
             if self._dirty:
                 self._save_failed(exc)
             elif feedback:
                 self.show_message(str(exc), 5000)
             return not self._dirty
-        self._watch_sheet_file()
-        decision = decide(sheet, text, disk, action, self._sheet_conflict)
-        if decision == Decision.SYNCED:
+        decision, disk = result.decision, result.disk
+        if feedback and not self._dirty and result.read_error:
+            self.show_message(str(result.read_error), 5000)
+        if decision in (Decision.SYNCED, Decision.WRITE):
             self._mark_synced(disk)
-        elif decision == Decision.WRITE:
-            if not self._write_sheet(sheet, text, disk):
-                return False
+            if decision == Decision.WRITE:
+                self._watch_sheet_file()
         elif decision == Decision.RELOAD:
             self._reload_sheet(sheet.key, disk)
             return True
@@ -1416,32 +1333,12 @@ class MainWindow(QMainWindow):
         self._show_save_conflict(None)
         self.show_message(str(exc), 5000)
 
-    def _write_sheet(self, sheet: Document, text: str, expected_text: str) -> bool:
-        file_text = sheet.file_text(text, expected_text)
-        try:
-            self.workspace.write(sheet, text, expected_text)
-        except SheetChangedError as exc:
-            if exc.disk_text != file_text:
-                self._refresh_save_conflict(exc.disk_text)
-                return False
-        except OSError as exc:
-            log.exception("could not save sheet %s", sheet.key)
-            self._save_failed(exc)
-            return False
-        self._mark_synced(file_text)
-        self._watch_sheet_file()
-        return True
-
     def _mark_synced(self, disk_text: str | None) -> None:
-        """Record the current file and editor text as the saved versions."""
         sheet = self._active
         assert sheet and sheet.kind in FILES
-        sheet.disk_text = disk_text
-        sheet.editor_text = sheet_text(self.editor.document())
-        try:
-            protected = disk_text is not None and not writable(self.workspace.path(sheet))
-        except OSError:
-            protected = True
+        protected = self.controller.files.mark_synced(
+            sheet, sheet_text(self.editor.document()), disk_text
+        )
         self._set_banner("read_only_file" if protected else None)
         self._save_timer.stop()
         self._dirty = False
@@ -1472,7 +1369,6 @@ class MainWindow(QMainWindow):
 
     def _show_save_conflict(self, disk_text: str | None, *, refresh: bool = False) -> None:
         previous = self._sheet_conflict
-        # Keep the disk version offered for overwrite until the user confirms it.
         if previous is None or refresh or (previous.disk_text is None) != (disk_text is None):
             self._sheet_conflict = Conflict(disk_text)
         self._save_timer.stop()
@@ -1533,7 +1429,7 @@ class MainWindow(QMainWindow):
         if not self._active:
             self.open_help()
 
-    def new_sheet(self, directory: str = "") -> None:
+    def new_sheet(self, directory: str | None = None) -> None:
         name, ok = self._ask_text(self.t("new_sheet"), self.t("untitled"))
         if not ok or not name.strip():
             return
@@ -1546,7 +1442,7 @@ class MainWindow(QMainWindow):
             return
         self.open_sheet(rel, focus=True)
 
-    def new_directory(self, parent: str = "") -> None:
+    def new_directory(self, parent: str | None = None) -> None:
         name, ok = self._ask_text(self.t("new_directory"), self.t("directory"))
         if not ok or not name.strip():
             return
@@ -1555,12 +1451,11 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, self.t("app_name"), str(exc))
             return
-        self.sidebar.expanded.add(rel)
-        self.sidebar.search.clear()
-        self.sidebar.rebuild(selection=(DIRECTORY, rel))
+        self.sidebar.reveal_directory(rel)
 
     def _ask_text(self, title: str, text: str) -> tuple[str, bool]:
-        """A one-line prompt with room around it, OK styled as the main button."""
+        from PySide6.QtWidgets import QInputDialog
+
         dlg = QInputDialog(self)
         dlg.setWindowTitle(title)
         dlg.setLabelText(title)
@@ -1568,7 +1463,7 @@ class MainWindow(QMainWindow):
         dlg.setOkButtonText(self.t("save"))
         dlg.setCancelButtonText(self.t("cancel"))
 
-        def polish() -> None:  # the buttons and layout exist only once it is shown
+        def polish() -> None:
             layout = dlg.layout()
             if layout is not None:
                 layout.setContentsMargins(20, 18, 20, 16)
@@ -1606,7 +1501,7 @@ class MainWindow(QMainWindow):
             return
         if not self.save_current():
             return
-        is_directory = self.store.path(rel).is_dir()
+        is_directory = self.store.is_directory(rel)
         try:
             with self._pause_watches(rel):
                 new_rel = self.workspace.move_item(rel, directory, index, unpin=unpin)
@@ -1719,8 +1614,6 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
 
     def show_message(self, text: str, ms: int) -> None:
-        """Show text in the total's place for ms milliseconds. Unlike QStatusBar's own
-        messages, it leaves the vim mode and the rates where they are."""
         self.message_label.setText(text)
         self.total_label.hide()
         self.message_label.show()
@@ -1790,7 +1683,6 @@ class MainWindow(QMainWindow):
             self.editor.indent_selection(right)
 
     def _toggle_comment(self) -> None:
-        # Vim's Visual mode makes the editor read-only while showing its selection.
         if self.current[0] in (*FILES, NOTE):
             self.editor.toggle_comment()
 
@@ -1800,6 +1692,8 @@ class MainWindow(QMainWindow):
         self.sidebar.search.selectAll()
 
     def show_shortcuts(self) -> None:
+        from .shortcuts_dialog import ShortcutsDialog
+
         ShortcutsDialog(
             self.menuBar(),
             self.t,
@@ -1813,27 +1707,19 @@ class MainWindow(QMainWindow):
 
         AboutDialog(self.t, self.theme, self.windowIcon().pixmap(64, 64), self).exec()
 
-    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
+    def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        if self._spell_closed:
-            self._spell_closed = False
+        if self.spelling.closed:
+            self.spelling.closed = False
             self._apply_spelling()
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+    def closeEvent(self, event: QCloseEvent) -> None:
         if not self.save_current() or not self._save_session():
             event.ignore()
             return
-        qs = open_settings()
-        qs.setValue("window/geometry", self.saveGeometry())
-        qs.setValue("window/splitter", self.splitter.saveState())
         sidebar = self._sidebar_before_focus if self._focus else not self.sidebar.isHidden()
-        qs.setValue("window/sidebar", sidebar)
-        qs.setValue("window/focus", self._focus)
+        state = WindowState(self.saveGeometry(), self.splitter.saveState(), sidebar, self._focus)
+        state.save(self.window_settings)
         self.settings.save()
-        self._spell_closed = True
-        checker = self._spell
-        if checker is not None:
-            self.editor.set_spell_checker(None)
-            self._spell = None
-            checker.close()
+        self.spelling.close()
         super().closeEvent(event)

@@ -1,18 +1,3 @@
-"""Spell check for English and Ukrainian words, with the spell checker the system has.
-
-Nothing is bundled:
-
-- Linux: the Hunspell library and dictionaries, through ctypes. `libhunspell-1.7-0`,
-  `hunspell-en-us` and `hunspell-uk` (Debian/Ubuntu names).
-- macOS: Hunspell too. `brew install hunspell`, plus .aff/.dic dictionaries in
-  ~/Library/Spelling.
-- Windows: Windows' own spell checker, see windows_spelling.py. A language's dictionary
-  comes with the language, added in Windows Settings.
-
-A word with Cyrillic letters goes to the Ukrainian dictionary, any other word to the
-English one. No Qt here: the editor decides which words to check and when.
-"""
-
 import codecs
 import ctypes
 import logging
@@ -25,9 +10,10 @@ from functools import cache
 from pathlib import Path
 from typing import Protocol
 
+from .repositories.words import WordRepository
+
 log = logging.getLogger(__name__)
 
-# Windows uses these tags directly. Hunspell filenames use underscores.
 ENGLISH_SPELLINGS = ("en-US", "en-GB", "en-CA", "en-AU", "en")
 AUTOMATIC_SPELLING = "auto"
 DICTIONARY_LOCALES = {
@@ -45,17 +31,12 @@ LIBRARIES = {
         "/opt/local/lib/libhunspell-1.7.dylib",
     ),
 }
-# Debian/Ubuntu packages, for the install hint
 APT_PACKAGES = {"library": "libhunspell-1.7-0", "en": "hunspell-en-us", "uk": "hunspell-uk"}
-# words Calculon users write often that the system dictionaries lack
 EXTRA_WORDS = frozenset({"Kyiv", "Calculon", "Soulver"})
 
 CYRILLIC = re.compile(r"[Ѐ-ӿ]")
-# letters, with apostrophes or hyphens inside: п'ять, пʼять, e-mail
 WORD = re.compile(r"[^\W\d_]+(?:['’ʼ\-][^\W\d_]+)*")
-# words glued to digits or underscores are names or codes, not prose: x2, total_2
 GLUED = re.compile(r"[\d_]")
-# URLs, emails and paths are not prose either
 NOT_PROSE = re.compile(r"\S+://\S+|\bwww\.\S+|\S+@\S+\.\S+|(?:~|\.{1,2})?/\S+")
 
 
@@ -86,7 +67,6 @@ def dictionary_dirs() -> list[Path]:
 
 
 def hunspell_dictionaries(locales: Iterable[str], dirs: Iterable[Path]) -> dict[str, str]:
-    """Find complete dictionary pairs, keeping the first location for each locale."""
     names = {locale: locale.replace("-", "_") for locale in locales}
     found: dict[str, str] = {}
     for directory in dirs:
@@ -101,7 +81,6 @@ def hunspell_dictionaries(locales: Iterable[str], dirs: Iterable[Path]) -> dict[
 
 @cache
 def load_library() -> ctypes.CDLL | None:
-    """The Hunspell library, or None if this system doesn't have it."""
     from ctypes.util import find_library
 
     names = list(LIBRARIES.get(platform_key(), ()))
@@ -138,11 +117,7 @@ def _declare(lib: ctypes.CDLL) -> None:
 
 @dataclass
 class Status:
-    """What this system has, found without loading any dictionary."""
-
-    library: bool  # Hunspell, or Windows' spell checker on Windows
-    # Each locale maps to a Windows tag or a Hunspell path without the file extension.
-    # Keys are in discovery order.
+    library: bool
     dictionaries: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -163,7 +138,6 @@ class Status:
         return preferred if preferred in english else next(iter(english), None)
 
     def selected(self, english: str = AUTOMATIC_SPELLING) -> dict[str, str]:
-        """Choose one source per language for checking and suggesting words."""
         ukrainian = next(
             (locale for locale in self.dictionaries if locale in DICTIONARY_LOCALES["uk"]), None
         )
@@ -171,7 +145,6 @@ class Status:
         return {lang: self.dictionaries[locale] for lang, locale in choices.items() if locale}
 
     def install_command(self) -> str:
-        """The apt command that adds what's missing; empty off Linux."""
         if platform_key() != "linux":
             return ""
         names = [] if self.library else [APT_PACKAGES["library"]]
@@ -195,8 +168,6 @@ def probe() -> Status:
 
 
 class Dictionary(Protocol):
-    """One language's dictionary."""
-
     def check(self, word: str) -> bool: ...
 
     def suggest(self, word: str) -> list[str]: ...
@@ -205,7 +176,6 @@ class Dictionary(Protocol):
 
 
 def open_dictionary(source: str) -> Dictionary:
-    """The dictionary for a `Status.dictionaries` value. Raises OSError if it won't load."""
     if platform_key() == "win32":
         from . import windows_spelling
 
@@ -217,8 +187,6 @@ def open_dictionary(source: str) -> Dictionary:
 
 
 class HunspellDictionary:
-    """One Hunspell dictionary. Loading takes a moment (~0.2 s for Ukrainian)."""
-
     def __init__(self, lib: ctypes.CDLL, base: Path):
         self._lib = lib
         aff, dic = base.with_suffix(".aff"), base.with_suffix(".dic")
@@ -235,7 +203,7 @@ class HunspellDictionary:
         try:
             raw = word.encode(self.encoding)
         except UnicodeEncodeError:
-            return True  # letters this dictionary can't even spell: not its business
+            return True
         return self._lib.Hunspell_spell(self._handle, raw) != 0
 
     def suggest(self, word: str) -> list[str]:
@@ -261,34 +229,31 @@ def language_of(word: str) -> str:
 
 
 class SpellChecker:
-    """English and Ukrainian together, plus the user's own words.
-
-    `own_words` is a text file with one word per line; "Add to Dictionary" appends to it.
-    A word in lower case there is fine in any case; one with capitals only as written.
-    """
-
     MAX_CACHE = 50_000
 
-    def __init__(self, own_words: Path | None = None, extra: Iterable[str] = ()):
+    def __init__(
+        self,
+        own_words: Path | None = None,
+        extra: Iterable[str] = (),
+        *,
+        repository: WordRepository | None = None,
+    ):
         self.sources: dict[str, str] = {}
         self.dictionaries: dict[str, Dictionary] = {}
-        self.own_words_file = own_words
+        self.repository = repository
+        if self.repository is None and own_words is not None:
+            self.repository = WordRepository(own_words)
         self.own: set[str] = set(EXTRA_WORDS)
         self.known_lower: set[str] = {w.lower() for w in extra}
         self.ignored: set[str] = set()
         self._cache: dict[str, bool] = {}
-        if own_words is not None:
-            try:
-                text = own_words.read_text(encoding="utf-8")
-            except OSError:
-                text = ""
-            self.own |= {w.strip() for w in text.splitlines() if w.strip()}
+        if self.repository is not None:
+            self.own.update(self.repository.load())
 
     @classmethod
     def load(
         cls, sources: dict[str, str], own_words: Path | None = None, extra: Iterable[str] = ()
     ) -> SpellChecker:
-        """Load the selected dictionaries. Safe to run off the main thread."""
         checker = cls(own_words, extra)
         checker.sources = sources
         for lang, source in sources.items():
@@ -303,7 +268,6 @@ class SpellChecker:
         return [lang for lang in DICTIONARY_LOCALES if lang in self.dictionaries]
 
     def check(self, word: str) -> bool:
-        """True if the word is fine, or there's no dictionary for its language."""
         hit = self._cache.get(word)
         if hit is not None:
             return hit
@@ -324,7 +288,6 @@ class SpellChecker:
             return True
         if dictionary.check(word):
             return True
-        # Hunspell knows п'ять but some dictionaries lack the other apostrophes
         plain = word.replace("’", "'").replace("ʼ", "'")
         return plain != word and dictionary.check(plain)
 
@@ -333,20 +296,16 @@ class SpellChecker:
         return dictionary.suggest(word)[:limit] if dictionary else []
 
     def add(self, word: str) -> None:
-        """Remember `word` for good, in the user's word list."""
         self.own.add(word)
         self._cache.pop(word, None)
-        if self.own_words_file is None:
+        if self.repository is None:
             return
         try:
-            self.own_words_file.parent.mkdir(parents=True, exist_ok=True)
-            with self.own_words_file.open("a", encoding="utf-8") as f:
-                f.write(word + "\n")
+            self.repository.append(word)
         except OSError as exc:
             log.warning("spell check: can't save %r: %s", word, exc)
 
     def ignore(self, word: str) -> None:
-        """Accept `word` until Calculon closes."""
         self.ignored.add(word)
         self._cache.pop(word, None)
 
@@ -357,18 +316,13 @@ class SpellChecker:
 
 
 def words(text: str) -> Iterator[tuple[int, int, str]]:
-    """The prose words in `text` worth checking: (start, end, word).
-
-    Skips single letters, ALL-CAPS (VAT, USD), words glued to digits or underscores,
-    and URLs, emails and paths.
-    """
     skip = [(m.start(), m.end()) for m in NOT_PROSE.finditer(text)]
     for m in WORD.finditer(text):
         start, end, word = m.start(), m.end(), m.group()
         if len(word) < 2 or word.isupper():
             continue
         if (start and GLUED.match(text, start - 1)) or (end < len(text) and GLUED.match(text, end)):
-            continue  # the regex stopped at a digit or underscore: abc123, x_total
+            continue
         if any(a <= start < b for a, b in skip):
             continue
         yield start, end, word
@@ -377,7 +331,6 @@ def words(text: str) -> Iterator[tuple[int, int, str]]:
 def misspelled(
     text: str, check: Callable[[str], bool], skip: Iterable[tuple[int, int]] = ()
 ) -> list[tuple[int, int]]:
-    """Where the misspelled words are in `text`, leaving out the `skip` ranges."""
     skip = list(skip)
     return [
         (start, end)

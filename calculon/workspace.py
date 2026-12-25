@@ -2,13 +2,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
+from .repositories.files import ExternalFiles
+from .services.creation import CreationService
 from .storage import (
     EXT,
     SheetStore,
     StorageError,
-    atomic_write,
-    create_file,
-    read_file,
     sheet_file_text,
 )
 
@@ -20,14 +19,15 @@ TRASHED = "trashed"
 FILES = (SHEET, EXTERNAL)
 
 
-WELCOME = """# My first sheet
-// Type a line, get an answer on the right. Help is in the sidebar.
-
-groceries = $45
-rent = €900 in USD
-20% off $80
-total
-"""
+WELCOME = (
+    "# My first sheet\n"
+    "// Type a line, get an answer on the right. Help is in the sidebar.\n"
+    "\n"
+    "groceries = $45\n"
+    "rent = €900 in USD\n"
+    "20% off $80\n"
+    "total\n"
+)
 
 
 def inside(key: str, rel: str) -> bool:
@@ -72,8 +72,10 @@ class Document:
 
 
 class Workspace:
-    def __init__(self, store: SheetStore):
+    def __init__(self, store: SheetStore, *, external: ExternalFiles | None = None):
         self.store = store
+        self.external = external if external is not None else ExternalFiles()
+        self.creation = CreationService(store)
         self.root = store.root.resolve()
         self.documents: list[Document] = []
         self.active: Document | None = None
@@ -90,6 +92,25 @@ class Workspace:
         if not sheets and not store.trashed() and not store.meta["order"]:
             sheets = [workspace.create_sheet("", "Welcome", WELCOME)]
         return workspace, sheets
+
+    def initial_sheet(self, sheets: list[str], last: str) -> tuple[Document, str] | None:
+        for attempt in range(2):
+            if attempt:
+                sheets = self.store.all_sheets()
+            if last and last in sheets:
+                rel = last
+            elif pinned := self.store.pinned():
+                rel = pinned[0].rel
+            elif sheets:
+                rel = sheets[0]
+            else:
+                break
+            try:
+                text = self.store.read(rel)
+            except FileNotFoundError:
+                continue
+            return self.sheet(rel), text
+        return None
 
     def find(self, kind: str, key: str) -> Document | None:
         return next((d for d in self.documents if d.identity == (kind, key)), None)
@@ -156,8 +177,8 @@ class Workspace:
         self.documents.append(doc)
         return True
 
-    def new_note(self, directory: str) -> Document:
-        return Document(NOTE, directory=directory)
+    def new_note(self, directory: str | None = None) -> Document:
+        return Document(NOTE, directory=self.creation.destination(directory))
 
     def help_sheet(self) -> Document:
         return self.find(HELP, "") or Document(HELP)
@@ -186,7 +207,7 @@ class Workspace:
 
     def read(self, doc: Document) -> str:
         if doc.kind == EXTERNAL:
-            return read_file(Path(doc.key), external=True)
+            return self.external.read(Path(doc.key))
         if doc.kind == TRASHED:
             return self.store.read_trashed(doc.key)
         if doc.kind == NOTE:
@@ -195,7 +216,7 @@ class Workspace:
 
     def write(self, doc: Document, text: str, expected: str) -> None:
         if doc.kind == EXTERNAL:
-            atomic_write(Path(doc.key), doc.file_text(text, expected), expected, external=True)
+            self.external.write(Path(doc.key), doc.file_text(text, expected), expected)
         else:
             self.store.write(doc.key, text, expected_text=expected)
 
@@ -207,8 +228,11 @@ class Workspace:
             else:
                 self.documents.append(doc)
         self.active = doc
+        if doc.kind == NOTE:
+            self.creation.select_directory(doc.directory)
         if doc.kind != SHEET:
             return
+        self.creation.select_sheet(doc.key)
         if history_index is not None:
             self.history_index = history_index
         elif self.history_index < 0 or self.history[self.history_index] != doc.key:
@@ -223,7 +247,9 @@ class Workspace:
             indices = range(self.history_index - 1 if on_sheet else self.history_index, -1, -1)
         for index in indices:
             key = self.history[index]
-            if not self.active or self.active.identity != (SHEET, key):
+            if self.active and self.active.identity == (SHEET, key):
+                continue
+            if self.store.path(key).is_file():
                 yield index, key
 
     def move_tab(self, start: int, end: int) -> None:
@@ -243,17 +269,12 @@ class Workspace:
             if doc.kind == kind and (not rel or inside(doc.key, rel)):
                 self.remove(doc)
 
-    def note_directory(self, directory: str) -> str:
-        if directory and self.store.path(directory).is_dir():
-            return directory
-        return ""
-
-    def create_sheet(self, directory: str, name: str, text: str = "") -> str:
+    def create_sheet(self, directory: str | None, name: str, text: str = "") -> str:
         reserved = {path for d in self.documents if (path := self.path(d))}
-        return self.store.create_sheet(self.note_directory(directory), name, text, reserved)
+        return self.creation.create_sheet(directory, name, text, reserved)
 
-    def create_directory(self, parent: str, name: str) -> str:
-        rel = self.store.create_directory(parent, name)
+    def create_directory(self, parent: str | None, name: str) -> str:
+        rel = self.creation.create_directory(parent, name)
         self._release_targets(self.root / rel)
         return rel
 
@@ -267,7 +288,7 @@ class Workspace:
     def save_note(self, doc: Document, name: str = "") -> None:
         text = sheet_file_text(doc.note)
         if path := doc.target:
-            create_file(path, text)
+            self.external.create(path, text)
             doc.kind, doc.key = self.file_identity(path)
         else:
             doc.key = self.create_sheet(doc.directory, name, doc.note)
@@ -317,6 +338,7 @@ class Workspace:
                 return key
             return new + key[len(rel) :] if new else ""
 
+        self.creation.relocate(rel, new)
         old_path = self.root / rel
         for doc in self.documents.copy():
             if doc.kind == NOTE:

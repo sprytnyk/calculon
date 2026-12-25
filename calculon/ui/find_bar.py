@@ -1,5 +1,3 @@
-"""Find in the open sheet (Ctrl+F): a slim bar under the sheet."""
-
 from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QObject, Qt
@@ -26,9 +24,9 @@ class FindBar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.editor = editor
         self.tr_ = tr
-        self._start = 0  # where the cursor was when the search began
-        self._origin = QTextCursor()  # the whole cursor then, for Esc in vim mode
-        self._backward = False  # opened with vim's ?
+        self._start = 0
+        self._origin = QTextCursor()
+        self._backward = False
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 6, 10, 6)
         layout.setSpacing(4)
@@ -77,7 +75,7 @@ class FindBar(QWidget):
         self._origin = QTextCursor(cur)
         self._backward = backward
         self.show()
-        if picked and " " not in picked:  # a selection within one line
+        if picked and " " not in picked:
             self.field.setText(picked)
         self.field.setFocus()
         self.field.selectAll()
@@ -90,15 +88,11 @@ class FindBar(QWidget):
         self.editor.setFocus()
 
     def _cancel(self) -> None:
-        """Esc or the close button. In vim mode the cursor goes back where it was."""
         self.close_bar()
-        # the cursor belongs to the sheet the search began in; another sheet may be open
         if self.editor.vim_on() and self._origin.document() is self.editor.document():
             self.editor.setTextCursor(self._origin)
 
     def _accept(self, backward: bool) -> None:
-        """Enter in vim mode: like vim's / or ?, jump from where the search began, then
-        n and N carry on."""
         text = self.field.text()
         self._cancel()
         self.editor.vim_accept_search(text, forward=not backward)
@@ -111,12 +105,10 @@ class FindBar(QWidget):
         self._update_count()
 
     def sheet_changed(self) -> None:
-        """Another sheet is open: search it from the top. In vim mode the bar closes
-        instead, since its search began in the sheet you left."""
         if not self.isVisible():
             return
         if self.editor.vim_on():
-            self.hide()  # not close_bar: focus stays where it is, on the sidebar say
+            self.hide()
             self.editor.set_find("")
             return
         self._start = 0
@@ -140,7 +132,7 @@ class FindBar(QWidget):
         else:
             self.count.setText(self.tr_("find_count", n="–", total=total))
 
-    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if obj is self.field and event.type() == QEvent.Type.KeyPress:
             assert isinstance(event, QKeyEvent)
             if event.key() == Qt.Key.Key_Escape:

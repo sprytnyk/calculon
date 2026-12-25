@@ -1,9 +1,3 @@
-"""Windows' spell checker: the COM calls against fake COM objects, and the real one on Windows.
-
-The fakes are Python functions laid out in memory the way COM lays out an object, so
-windows_spelling.py runs exactly as it does on Windows, on any system.
-"""
-
 import ctypes
 import logging
 import sys
@@ -44,26 +38,22 @@ Method = tuple[tuple[type, ...], Callable[..., int]]
 
 
 class FakeWindows:
-    """Windows' spell checker for a few words, counting what it hands out and gets back."""
-
     LANGUAGES = ("en-GB", "uk-UA")
     KNOWN = {"rent", "оренда"}
     TYPOS = {"rnet": ["rent", "net"], "оредна": ["оренда"]}
 
     def __init__(self):
         self.installed = True
-        self.alive: dict[int, str] = {}  # objects handed out and not released yet
-        self.strings: set[int] = set()  # strings handed out and not freed yet
-        self.opened: list[str] = []  # the language of each spell checker made
-        # wrong calls, written down because an exception can't leave a callback
+        self.alive: dict[int, str] = {}
+        self.strings: set[int] = set()
+        self.opened: list[str] = []
         self.mistakes: list[str] = []
         self.com_modes: list[int] = []
-        self.com_result = S_FALSE  # default to a thread where Qt has initialized COM
+        self.com_result = S_FALSE
         self.com_counts: Counter[int] = Counter()
         self.com_ended = 0
         self.lifetime_events: list[str] = []
-        self._keep: list[object] = []  # the memory behind every fake, kept alive
-        # the functions windows_spelling.ole32() would have
+        self._keep: list[object] = []
         self.CoInitializeEx = self._function(self._start_com, c_long, c_void_p, ULONG)
         self.CoUninitialize = self._function(self._stop_com, None)
         self.CoCreateInstance = self._function(
@@ -108,7 +98,6 @@ class FakeWindows:
         return f
 
     def _object(self, name: str, methods: dict[int, Method]) -> int:
-        """A COM object: a pointer to a table of functions, the first taking the object."""
         table = (c_void_p * (max(methods, default=RELEASE) + 1))()
         release = self._function(self._release, ULONG, c_void_p)
         table[RELEASE] = ctypes.cast(release, c_void_p).value
@@ -150,7 +139,6 @@ class FakeWindows:
 
     def _checker(self) -> int:
         def check(_this, word: str, out) -> int:
-            # Windows hands back a list of errors, empty for a word spelled right
             out[0] = self._errors(0 if word in self.KNOWN else 1)
             return S_OK
 
@@ -200,7 +188,6 @@ class FakeWindows:
         return self._object("strings", {ENUM_NEXT: ((ULONG, OUT, POINTER(ULONG)), next_string)})
 
     def tidy(self) -> bool:
-        """Everything handed out came back, and nothing was called wrong."""
         return not (self.alive or self.strings or self.mistakes or any(self.com_counts.values()))
 
 
@@ -213,11 +200,10 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeWindows:
 
 
 def test_probe_asks_windows_for_each_language(fake: FakeWindows) -> None:
-    # the fake has no en-US, so probe() takes the next English it knows
     assert spelling.probe() == Status(
         library=True, dictionaries={"en-GB": "en-GB", "uk-UA": "uk-UA"}
     )
-    assert fake.opened == []  # asking which languages exist opens no checker
+    assert fake.opened == []
     assert fake.com_modes and set(fake.com_modes) == {windows_spelling.COINIT_APARTMENTTHREADED}
     assert fake.com_ended == 1
     assert fake.tidy(), (fake.alive, fake.mistakes)
@@ -247,16 +233,16 @@ def test_windows_selects_a_supported_english_variant(fake: FakeWindows) -> None:
 def test_windows_checks_and_suggests(fake: FakeWindows) -> None:
     checker = SpellChecker.load(spelling.probe().selected())
     assert checker.languages == ["en", "uk"]
-    assert fake.opened == []  # each checker opens on first use, on the thread that checks
+    assert fake.opened == []
     assert checker.check("rent") and checker.check("оренда")
     assert not checker.check("rnet") and not checker.check("оредна")
-    assert checker.check("Kyiv")  # Calculon's own words still come first
-    assert fake.opened == ["en-GB", "uk-UA"]  # each opened once
+    assert checker.check("Kyiv")
+    assert fake.opened == ["en-GB", "uk-UA"]
     assert checker.suggest("rnet") == ["rent", "net"]
     assert checker.suggest("оредна") == ["оренда"]
-    assert checker.suggest("rent") == []  # the fake's S_FALSE means no suggestions
+    assert checker.suggest("rent") == []
     assert checker.suggest("zzzz") == []
-    assert set(fake.alive.values()) == {"checker"}  # every list and error released
+    assert set(fake.alive.values()) == {"checker"}
     checker.close()
     assert fake.tidy(), (fake.alive, fake.strings, fake.mistakes)
 
@@ -265,7 +251,7 @@ def test_windows_checks_and_suggests(fake: FakeWindows) -> None:
 def test_windows_checker_keeps_com_until_close(fake: FakeWindows, result: int) -> None:
     fake.com_result = result
     dictionary = windows_spelling.WindowsDictionary("en-GB")
-    dictionary.close()  # construction is lazy
+    dictionary.close()
     assert fake.com_modes == []
     assert not dictionary.check("rnet")
     assert dictionary.suggest("rnet") == ["rent", "net"]
@@ -290,7 +276,7 @@ def test_windows_language_that_wont_open_passes_everything(
         assert dictionary.check("rnet")
         assert dictionary.suggest("rnet") == []
         assert dictionary.check("Strasse")
-    assert len(caplog.records) == 1  # one warning, not one for every word
+    assert len(caplog.records) == 1
     assert "de-DE" in caplog.text
     assert fake.lifetime_events == (["release factory"] if installed else []) + ["uninitialize"]
     dictionary.close()
@@ -403,7 +389,7 @@ def test_real_windows_ukrainian(real: SpellChecker) -> None:
 
 
 def test_guid_layout_matches_windows() -> None:
-    guid = GUID.parse(CLSID_SPELL_CHECKER_FACTORY)  # {7AB36653-1796-484B-BDFA-E74F1DB7C1DC}
+    guid = GUID.parse(CLSID_SPELL_CHECKER_FACTORY)
     assert ctypes.sizeof(GUID) == 16
     assert (guid.data1, guid.data2, guid.data3) == (0x7AB36653, 0x1796, 0x484B)
     assert bytes(guid.data4) == bytes.fromhex("BDFAE74F1DB7C1DC")

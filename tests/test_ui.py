@@ -1,10 +1,6 @@
-"""UI smoke tests: the real window, offscreen, with every user directory in a temp dir."""
-
 import os
 import subprocess
 import sys
-import time
-from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -71,22 +67,18 @@ from calculon.ui.about_dialog import AboutDialog
 from calculon.ui.editor import KIND_ROLE, SheetScrollBar, fit_menu, sheet_text
 from calculon.ui.settings_dialog import SettingsDialog
 from calculon.ui.shortcuts_dialog import ShortcutsDialog, key_text
-from calculon.ui.sidebar import DIRECTORY, HELP, ROLE, Sidebar
+from calculon.ui.sidebar import DIRECTORY, HELP, PINNED, ROLE, SECTION, Sidebar
 from calculon.ui.theme import GLACIER_DARK
-from tests.test_directory_dialog import assert_error_colour
-
-
-def pump(app) -> None:
-    for _ in range(5):
-        app.processEvents()
-
-
-def wait_for(app: QApplication, ready: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + 10
-    while not ready() and time.monotonic() < deadline:
-        app.processEvents()
-        time.sleep(0.01)
-    assert ready()
+from tests.qt_helpers import (
+    FakeSpell,
+    assert_error_colour,
+    luminance,
+    off_centre,
+    pump,
+    spell_window,
+    underlined,
+    wait_for,
+)
 
 
 def test_warning_tooltip_has_an_opaque_themed_frame(window, app) -> None:
@@ -109,28 +101,18 @@ def test_warning_tooltip_has_an_opaque_themed_frame(window, app) -> None:
         QToolTip.hideText()
 
 
-def off_centre(label, app) -> int:
-    """How far the middle of a status bar label is from the middle of the window, in
-    pixels. A pixel or two off is fine: QStatusBar keeps 2 px of margin on its left only."""
-    pump(app)
-    window = label.window()
-    return label.mapTo(window, label.rect().center()).x() - window.rect().center().x()
-
-
 def test_first_start_creates_welcome_sheet(open_window, app) -> None:
     window = open_window()
     assert window.store.all_sheets() == ["Welcome.txt"]
     assert window.current == ("sheet", "Welcome.txt")
     pump(app)
     texts = [line.text for line in window.editor.result.lines]
-    assert "$64.00" in texts  # 20% off $80
+    assert "$64.00" in texts
 
 
 def drive_directory_dialog(
     monkeypatch, *directories: str
 ) -> list[directory_dialog.DirectoryDialog]:
-    """Stand in for the user: type each directory in turn and press "Use this directory".
-    With no directories, press Quit. Returns the dialogs that opened."""
     opened = []
 
     def run(dialog) -> int:
@@ -201,8 +183,6 @@ def test_directory_dialog_uses_dark_theme_with_saved_light_settings(
 def test_chosen_directory_reaches_the_window_when_settings_cannot_be_saved(
     open_window, tmp_path, monkeypatch
 ) -> None:
-    """In a home directory Calculon can't write to, QSettings drops the save without an
-    error. So the window must get the directory from the dialog, not from the settings file."""
     open_settings().clear()
     monkeypatch.setattr(Settings, "save", lambda self: None)
     chosen = tmp_path / "My sheets"
@@ -224,8 +204,6 @@ def test_saved_sheets_directory_opens_without_asking(app, tmp_path, monkeypatch)
 
 
 def test_blocked_saved_directory_asks_again_and_explains(app, tmp_path, monkeypatch) -> None:
-    """Windows' Controlled folder access can block Documents. Say why and ask again,
-    with the saved directory in the box so a retry is one click."""
     blocker = tmp_path / "not-a-directory"
     blocker.write_text("")
     blocked = blocker / "Calculon"
@@ -268,7 +246,7 @@ def test_directory_dialog_fits_the_error(app, tmp_path) -> None:
     dialog.show()
     pump(app)
     height = dialog.height()
-    QTest.keyClick(dialog.directory, Qt.Key.Key_Return)  # Enter means "Use this directory"
+    QTest.keyClick(dialog.directory, Qt.Key.Key_Return)
     pump(app)
     error = dialog.error
     try:
@@ -278,7 +256,6 @@ def test_directory_dialog_fits_the_error(app, tmp_path) -> None:
         assert page.palette().color(page.backgroundRole()).name() == GLACIER_DARK.bg
         assert dialog.use_button.objectName() == "primary"
         assert not dialog.icon.pixmap().isNull() and dialog.icon.isVisible()
-        # the whole wrapped message shows without resizing the window by hand
         assert dialog.height() > height
         assert error.height() >= error.heightForWidth(error.width())
         assert error.mapTo(dialog, error.rect().bottomLeft()).y() < dialog.height()
@@ -421,6 +398,9 @@ def test_file_creation_actions_use_the_selected_directory(window) -> None:
     assert window.current == ("sheet", "Work/Untitled.txt")
     actions[0].trigger()
     assert window.workspace.active.directory == "Work"
+    window.sidebar.tree.setCurrentItem(window.sidebar._find("sheet", "Sheet.txt"))
+    actions[0].trigger()
+    assert window.workspace.active.directory == ""
 
 
 def test_sidebar_new_note_uses_clicked_directory(window, app) -> None:
@@ -656,13 +636,18 @@ def test_sidebar_context_menu_finishes_before_action(window, app, action_name) -
     assert calls == ([""] if action_name == "new_directory" else [sheet])
 
 
-def test_context_menu_trashes_directory_with_open_nested_sheet(window, app) -> None:
+def open_nested_sheet(window):
     store = window.store
     store.create_directory("", "Work")
     store.create_directory("Work", "Plans")
     store.create_sheet("Work/Plans", "Budget", "123")
     window.open_sheet("Work/Plans/Budget.txt")
     window.sidebar.rebuild()
+    return store
+
+
+def test_context_menu_trashes_directory_with_open_nested_sheet(window, app) -> None:
+    store = open_nested_sheet(window)
     directory = window.sidebar._find("directory", "Work")
     assert directory is not None
 
@@ -683,12 +668,7 @@ def test_context_menu_trashes_directory_with_open_nested_sheet(window, app) -> N
 
 
 def test_trashing_directory_releases_watches_before_move(window, monkeypatch) -> None:
-    store = window.store
-    store.create_directory("", "Work")
-    store.create_directory("Work", "Plans")
-    store.create_sheet("Work/Plans", "Budget", "123")
-    window.open_sheet("Work/Plans/Budget.txt")
-    window.sidebar.rebuild()
+    store = open_nested_sheet(window)
     directory = store.path("Work")
     assert str(directory) in window.sidebar.watcher.directories()
     assert window.file_watcher.files()
@@ -721,6 +701,48 @@ def test_creating_a_directory_selects_it_in_the_sidebar(window) -> None:
     assert window.current == current
 
 
+@pytest.mark.parametrize("vim_mode", [False, True])
+def test_browsing_the_sidebar_keeps_the_chosen_directory(window, vim_mode) -> None:
+    window.settings.vim_mode = vim_mode
+    window.apply_settings()
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    window.open_sheet(window.store.create_sheet("Work", "First"), focus=True)
+    sidebar = window.sidebar
+    tree = sidebar.tree
+    sidebar.btn_directory.click()
+    chosen = f"Work/{window.t('directory')}"
+    assert tree.currentItem().data(0, ROLE) == (DIRECTORY, chosen)
+    QTest.keyClick(window.editor, Qt.Key.Key_P, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyClick(sidebar.search, Qt.Key.Key_Tab)
+    assert tree.currentItem() is sidebar._find(SECTION, "")
+    QTest.keyClick(tree, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)
+    assert window.workspace.active.directory == chosen
+    window.editor.insertPlainText("draft")
+    QTest.keyClick(window.editor, Qt.Key.Key_P, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyClick(sidebar.search, Qt.Key.Key_Tab)
+    QTest.keyClick(tree, Qt.Key.Key_End)
+    assert tree.currentItem() is sidebar._find("trash", "")
+    QTest.keyClick(tree, Qt.Key.Key_Up)
+    assert tree.currentItem() is sidebar._find(HELP, "")
+    assert window.editor.toPlainText() == "draft"
+    QTest.keyClick(tree, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)
+    window.editor.insertPlainText("second")
+    QTest.keyClick(window.editor, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    assert window.store.read(f"{chosen}/Untitled.txt") == "second"
+
+
+def test_new_directory_under_folded_sheets_receives_the_next_sheet(window) -> None:
+    sidebar = window.sidebar
+    sidebar._find(SECTION, "").setExpanded(False)
+    sidebar.btn_directory.click()
+    directory = window.t("directory")
+    assert sidebar._find(SECTION, "").isExpanded()
+    assert sidebar.tree.selectedItems() == [sidebar._find(DIRECTORY, directory)]
+    sidebar.btn_sheet.click()
+    assert window.store.path(f"{directory}/Untitled.txt").is_file()
+
+
 @pytest.mark.parametrize("open_inside", [False, True])
 def test_deleting_a_directory_selects_the_next_sibling(window, open_inside) -> None:
     store, sidebar = window.store, window.sidebar
@@ -741,6 +763,8 @@ def test_deleting_a_directory_selects_the_next_sibling(window, open_inside) -> N
     sidebar.rebuild()
     assert sidebar.tree.currentItem().data(0, ROLE) == (DIRECTORY, next_directory)
     assert window.current == initial
+    sidebar.btn_sheet.click()
+    assert window.current == ("sheet", f"{next_directory}/Untitled.txt")
 
 
 def test_failed_directory_trash_restores_watches(window, monkeypatch) -> None:
@@ -765,6 +789,46 @@ def test_failed_directory_trash_restores_watches(window, monkeypatch) -> None:
     assert window.current == ("sheet", sheet)
 
 
+@pytest.mark.parametrize("vim_mode", [False, True])
+@pytest.mark.parametrize("section", [PINNED, ""])
+def test_tab_from_empty_search_selects_first_heading(window, vim_mode, section) -> None:
+    sheet = window.store.create_sheet("Work", "First", "100")
+    if section == PINNED:
+        window.store.pin(sheet)
+    window.open_sheet(sheet, focus=True)
+    window.settings.vim_mode = vim_mode
+    window.apply_settings()
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    search, tree = window.sidebar.search, window.sidebar.tree
+    heading = window.sidebar._find(SECTION, section)
+
+    def check_heading() -> None:
+        current = window.current
+        QTest.keyClick(window.editor, Qt.Key.Key_P, Qt.KeyboardModifier.ControlModifier)
+        assert search.hasFocus()
+        QTest.keyClick(search, Qt.Key.Key_Tab)
+        assert tree.hasFocus()
+        assert tree.selectedItems() == [heading]
+        assert heading.isExpanded()
+        for expanded in (False, True):
+            QTest.keyClick(tree, Qt.Key.Key_Return)
+            assert heading.isExpanded() is expanded
+            assert window.current == current
+
+    assert window.current == ("sheet", sheet)
+    check_heading()
+    window.editor.setFocus()
+    QTest.keyClick(window.editor, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)
+    assert window.current[0] == "note"
+    window.editor.insertPlainText("next")
+    check_heading()
+    QTest.keyClick(tree, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    assert window.current == ("sheet", "Work/Untitled.txt")
+    assert window.store.read("Work/Untitled.txt") == "next"
+    assert window.store.read(sheet) == "100"
+
+
 def test_search_filters_sheets(window, app) -> None:
     assert not window.sidebar.search.isClearButtonEnabled()
     window.store.create_sheet("", "Holiday", "flights $400")
@@ -776,6 +840,31 @@ def test_search_filters_sheets(window, app) -> None:
     assert clear.isVisible()
     clear.click()
     assert not window.sidebar.search.text()
+
+
+@pytest.mark.parametrize("action", ["search", "rename"])
+def test_creation_after_sidebar_falls_back_to_open_sheet(window, action, monkeypatch) -> None:
+    sidebar = window.sidebar
+    sheet = window.store.create_sheet("Work", "Plans")
+    window.store.pin(sheet)
+    window.store.create_directory("", "Other")
+    window.open_sheet(sheet)
+    sidebar.tree.setCurrentItem(sidebar._find(DIRECTORY, "Other"))
+    assert sidebar.current_directory() == "Other"
+
+    if action == "search":
+        sidebar.search.setText("Plans")
+        sidebar.search.clear()
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(window, "_ask_text", lambda *_: ("Renamed", True))
+            sidebar.rename_current()
+        assert window.store.path("Renamed").is_dir()
+
+    assert sidebar.tree.currentItem() is sidebar._find(PINNED, sheet)
+    sidebar.btn_sheet.click()
+    assert window.current == ("sheet", "Work/Untitled.txt")
+    assert window.store.path("Work/Untitled.txt").is_file()
 
 
 def test_sidebar_watches_only_real_sheet_directories(window, tmp_path: Path) -> None:
@@ -901,7 +990,6 @@ def test_colours_switch(window, app) -> None:
 def test_each_theme_uses_its_accent(
     window, app, colours, mode, accent, selection, fill, on_fill
 ) -> None:
-    # links, selection and focus borders follow each theme's accent; main buttons its fill
     window.set_colours(colours)
     window.set_theme(mode)
     palette = QApplication.palette()
@@ -916,14 +1004,6 @@ def test_each_theme_uses_its_accent(
 
 @pytest.mark.parametrize("colours", ["glacier", "ember"])
 def test_main_button_text_is_readable(window, app, colours) -> None:
-    """The main button's text reads at 4.5:1 or more on all of its gradient, at rest and on
-    hover, in both modes."""
-
-    def luminance(name: str) -> float:
-        c = QColor(name)
-        channels = [v / 255 for v in (c.red(), c.green(), c.blue())]
-        lin = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in channels]
-        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
 
     for mode in ("dark", "light"):
         window.set_colours(colours)
@@ -988,7 +1068,7 @@ def test_menu_icons(window) -> None:
 
 
 def test_icons_are_coloured_from_the_start(window) -> None:
-    trash = window.menuBar().actions()[0].menu().actions()[-1]  # Quit, red group
+    trash = window.menuBar().actions()[0].menu().actions()[-1]
     image = trash.icon().pixmap(icons.ICON_SIZE).toImage()
     colours = {
         QColor(image.pixel(x, y)).name()
@@ -1024,7 +1104,7 @@ def test_sidebar_toggle_keeps_the_tick_and_survives_a_restart(window, app, open_
     tick = window._actions["toggle_sidebar"]
     window.sidebar_button.click()
     assert window.sidebar.isHidden() and not tick.isChecked()
-    window._focus_search()  # Ctrl+P shows the sidebar again and ticks the menu item
+    window._focus_search()
     assert not window.sidebar.isHidden() and tick.isChecked()
     tick.trigger()
     window.close()
@@ -1032,7 +1112,7 @@ def test_sidebar_toggle_keeps_the_tick_and_survives_a_restart(window, app, open_
     pump(app)
     assert w.sidebar.isHidden() and not w._actions["toggle_sidebar"].isChecked()
     w.set_sidebar_visible(True)
-    w.splitter.moveSplitter(0, 1)  # the divider dragged all the way left
+    w.splitter.moveSplitter(0, 1)
     assert w.splitter.sizes()[0] > 0
 
 
@@ -1044,9 +1124,9 @@ def test_focus_mode_hides_everything_but_the_sheet(window, app) -> None:
     QTest.keyClick(window.editor, Qt.Key.Key_F, keys)
     assert all(w.isHidden() for w in hidden_in_focus) and window._actions["focus_mode"].isChecked()
     assert window.editor.isVisible() and window.total_label.isVisible()
-    window.set_language("uk")  # rebuilding the menus keeps focus mode and its shortcut
+    window.set_language("uk")
     assert window.menuBar().isHidden() and window._actions["focus_mode"].isChecked()
-    QTest.keyClick(window.editor, Qt.Key.Key_F, keys)  # works with the menu bar hidden
+    QTest.keyClick(window.editor, Qt.Key.Key_F, keys)
     assert not any(w.isHidden() for w in hidden_in_focus)
     window.set_language("en")
 
@@ -1055,11 +1135,11 @@ def test_focus_mode_brings_the_sidebar_back_as_it_was(window, app, open_window) 
     window.set_sidebar_visible(False)
     window.set_focus_mode(True)
     window.close()
-    w = open_window()  # focus mode survives a restart
+    w = open_window()
     pump(app)
     assert w.menuBar().isHidden() and w.sidebar.isHidden()
     w.set_focus_mode(False)
-    assert not w.menuBar().isHidden() and w.sidebar.isHidden()  # it was hidden before
+    assert not w.menuBar().isHidden() and w.sidebar.isHidden()
     w.set_sidebar_visible(True)
     w.set_focus_mode(True)
     w.close()
@@ -1180,8 +1260,8 @@ def test_platform_help_shortcuts_and_spelling(
 ) -> None:
     monkeypatch.setattr(main_window, "sys", SimpleNamespace(platform=platform))
     window.spell_status = Status(library=True, dictionaries={"en-US": "/x/en_US"})
-    window._spell = FakeSpell()
-    window._spell.sources = window.spell_status.selected()
+    window.spelling.checker = FakeSpell()
+    window.spelling.checker.sources = window.spell_status.selected()
     window.build_menus()
     mac = platform == "darwin"
     help_key = "Ctrl+Shift+H" if mac else "F1"
@@ -1215,7 +1295,7 @@ def test_platform_help_shortcuts_and_spelling(
     assert len(opened) == 1
     window.new_sheet("")
     QTest.keySequence(window.editor, QKeySequence(spelling_key))
-    assert window.settings.spell_check and window.editor.spell is window._spell
+    assert window.settings.spell_check and window.editor.spell is window.spelling.checker
     window.set_language("uk")
     for name, key in keys.items():
         assert window._actions[name].shortcuts() == [QKeySequence(key)]
@@ -1306,8 +1386,8 @@ def test_ligatures_form_across_coloured_operators(window, app) -> None:
     pump(app)
     block = window.editor.document().findBlockByNumber(1)
     ranges = {(r.start, r.length) for r in block.layout().formats()}
-    assert (2, 2) in ranges  # "<=" coloured as one piece
-    assert (7, 2) in ranges  # "->"
+    assert (2, 2) in ranges
+    assert (7, 2) in ranges
 
     def shot(on: bool):
         window.settings.ligatures = on
@@ -1504,8 +1584,6 @@ def test_ligature_sample_follows_checkbox(window) -> None:
 
 
 def test_a_freed_sidebar_leaves_no_timer_behind(app, tmp_path, monkeypatch) -> None:
-    """A rebuild turns the tree's animation back on from a timer. The window fixture
-    frees each window before that timer fires, so the timer must go with the sidebar."""
     errors: list[BaseException] = []
     monkeypatch.setattr(sys, "excepthook", lambda _type, error, _tb: errors.append(error))
     sidebar = Sidebar(SheetStore(tmp_path / "sheets"), lambda key, **_: key)
@@ -1526,7 +1604,6 @@ def test_sidebar_draws_one_highlight_per_row(window, app) -> None:
     row = tree.visualItemRect(item)
     image = tree.viewport().grab().toImage()
     y = row.center().y()
-    # the highlight starts at the left edge, in the indent, not only under the text
     assert image.pixelColor(6, y) == tree.palette().alternateBase().color()
     tree.setFocus()
     pump(app)
@@ -1537,8 +1614,6 @@ def test_sidebar_draws_one_highlight_per_row(window, app) -> None:
 def test_switching_sheets_between_directories_keeps_the_sidebar_still(
     app, tmp_path, window_settings, open_window
 ) -> None:
-    """Startup: directory A closed, B open, last sheet in A. Switching between them must not
-    close A again or move any row (it used to collapse A, so the list jumped)."""
     sheets = tmp_path / "sheets"
     store = SheetStore(sheets)
     for directory in ("A", "B"):
@@ -1565,7 +1640,6 @@ def test_switching_sheets_between_directories_keeps_the_sidebar_still(
         pump(app)
         assert directory_a.isExpanded()
         assert {name: row_of(name) for name in before} == before
-    # the same row objects: nothing was rebuilt
     assert [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())] == items_before
     assert "A" in w.sidebar.expanded
 
@@ -1577,15 +1651,13 @@ def test_switching_sheets_between_directories_keeps_the_sidebar_still(
 def test_saved_expanded_directories_read_back(
     open_window, window_settings, tmp_path, saved, expanded
 ) -> None:
-    """QSettings reads an empty list back from its file as None and a one-item list as the
-    item itself. None used to expand a directory called "None"."""
     sheets = tmp_path / "sheets"
     store = SheetStore(sheets)
     for directory in ("B", "None"):
         store.create_sheet(directory, "x", "1")
     store.create_sheet("", "top", "1")
     window_settings.setValue("sheets_dir", str(sheets))
-    window_settings.setValue("last_sheet", "top.txt")  # opening a sheet expands its directory
+    window_settings.setValue("last_sheet", "top.txt")
     window_settings.setValue("sidebar/expanded", saved)
     w = open_window(show=False)
     assert w.sidebar.expanded == expanded
@@ -1675,7 +1747,6 @@ def test_sidebar_picks_up_directory_added_during_startup(
 
 
 def test_unknown_settings_fall_back_to_defaults(app) -> None:
-    """A hand-edited or newer config must not leave the app in a state it can't show."""
     qs = open_settings()
     qs.clear()
     for key, value in {
@@ -1745,12 +1816,13 @@ def test_legacy_date_order_uses_24_hour_default(window_settings, open_window, mo
 
 
 @pytest.mark.parametrize(
-    "action", ["other_sheet", "same_sheet", "help", "trashed", "new", "rename", "trash", "close"]
+    "action",
+    ["sidebar", "other_sheet", "same_sheet", "help", "trashed", "new", "rename", "trash", "close"],
 )
 def test_failed_save_keeps_edited_sheet_open(window, monkeypatch, action) -> None:
     store = window.store
     first = store.create_sheet("", "First", "1 + 1")
-    second = store.create_sheet("", "Second", "2 + 2")
+    second = store.create_sheet("Other", "Second", "2 + 2")
     trashed = store.trash(store.create_sheet("", "Discard", "3 + 3"))
     window.open_sheet(first)
     window.editor.moveCursor(QTextCursor.MoveOperation.End)
@@ -1760,6 +1832,7 @@ def test_failed_save_keeps_edited_sheet_open(window, monkeypatch, action) -> Non
     sheets = store.all_sheets()
     actions = {
         "other_sheet": partial(window.open_sheet, second),
+        "sidebar": window.sidebar.open_current,
         "same_sheet": partial(window.open_sheet, first),
         "help": window.open_help,
         "trashed": partial(window.open_trashed, trashed),
@@ -1775,8 +1848,11 @@ def test_failed_save_keeps_edited_sheet_open(window, monkeypatch, action) -> Non
     with monkeypatch.context() as blocked:
         blocked.setattr(store, "write", fail_save)
         blocked.setattr(window, "_ask_text", lambda *_: ("Renamed", True))
+        if action == "sidebar":
+            window.sidebar.tree.setCurrentItem(window.sidebar._find("sheet", second))
         actions[action]()
 
+    assert window.sidebar.current_directory() == ""
     assert window.isVisible()
     assert window.current == ("sheet", first)
     assert window.editor.document() is document
@@ -1870,7 +1946,7 @@ def test_undo_survives_switching_sheets(window, app) -> None:
     window.open_help()
     window.open_sheet(first)
     assert window.editor.toPlainText() == "1 + 1 + 5"
-    assert window.editor.textCursor().position() == len("1 + 1 + 5")  # cursor kept too
+    assert window.editor.textCursor().position() == len("1 + 1 + 5")
     assert window.editor.document().isUndoAvailable()
     window.editor.undo()
     pump(app)
@@ -1882,7 +1958,7 @@ def test_tab_is_four_spaces_wide_in_every_sheet(window, app) -> None:
     sheet = window.store.create_sheet("", "Tabs", "a\tb")
     window.open_sheet(sheet)
     editor = window.editor
-    for _ in range(2):  # and again after zooming in
+    for _ in range(2):
         space = editor.fontMetrics().horizontalAdvance(" ")
         assert editor.tabStopDistance() == pytest.approx(space * 4)
         window.zoom(1)
@@ -1896,14 +1972,14 @@ def test_find_in_sheet(window, app) -> None:
     bar = window.find_bar
     bar.open()
     assert not bar.field.isClearButtonEnabled()
-    bar.field.setText("RENT")  # any case
+    bar.field.setText("RENT")
     pump(app)
     assert bar.field.findChild(QToolButton).isVisible()
     assert window.editor.match_count() == (1, 2)
     assert bar.count.text() == "1 of 2"
     bar.step()
     assert window.editor.match_count() == (2, 2)
-    bar.step()  # goes round to the first
+    bar.step()
     assert window.editor.match_count() == (1, 2)
     bar.step(backward=True)
     assert window.editor.match_count() == (2, 2)
@@ -1912,7 +1988,7 @@ def test_find_in_sheet(window, app) -> None:
     bar.close_bar()
     assert not bar.isVisible()
     assert window.editor._matches == []
-    window.open_help()  # works in the read-only help too
+    window.open_help()
     bar.open()
     bar.field.setText("percent")
     assert window.editor.match_count()[1] > 0
@@ -2004,7 +2080,6 @@ def test_autocomplete_shows_the_kind_as_a_pill_in_its_sheet_colour(window, app) 
     delegate.paint(painter, option, index)
     painter.end()
 
-    # the pill: the variable colour, mostly see-through, over the list's background
     def rgb(c: QColor) -> tuple[int, int, int]:
         return c.red(), c.green(), c.blue()
 
@@ -2013,13 +2088,12 @@ def test_autocomplete_shows_the_kind_as_a_pill_in_its_sheet_colour(window, app) 
         round(a * (1 - alpha) + b * alpha)
         for a, b in zip(rgb(surface), rgb(QColor(theme.variable)), strict=True)
     ]
-    y = option.rect.height() // 2 + 4  # below the label's middle, inside the pill
+    y = option.rect.height() // 2 + 4
     right = [rgb(image.pixelColor(x, y)) for x in range(image.width() // 2, image.width())]
     assert any(all(abs(c - e) <= 3 for c, e in zip(px, expected, strict=True)) for px in right)
 
 
 def test_autocomplete_long_word_stops_before_the_pill(window, app) -> None:
-    """In a row narrower than the word, the word is cut short instead of running under the pill."""
     ed = window.editor
     delegate = ed._completer.popup().itemDelegate()
     theme = ed.theme
@@ -2039,7 +2113,7 @@ def test_autocomplete_long_word_stops_before_the_pill(window, app) -> None:
     _font, _bold, small = delegate._fonts()
     pill = QFontMetrics(small).horizontalAdvance(ed.kind_label("variable"))
     pill += 2 * delegate.BADGE_PAD
-    right = option.rect.right() - 4 - 6  # the row's inner edge, as paint() works it out
+    right = option.rect.right() - 4 - 6
     text = QColor(theme.text)
 
     def is_text(c: QColor) -> bool:
@@ -2056,7 +2130,6 @@ def test_autocomplete_long_word_stops_before_the_pill(window, app) -> None:
         image.pixelColor(x, y) for x in range(right - pill, right) for y in range(image.height())
     ]
     assert not any(is_text(c) for c in under_pill)
-    # the word itself is drawn, up to just before the pill
     left = [image.pixelColor(x, y) for x in range(20, 120) for y in range(image.height())]
     assert any(is_text(c) for c in left)
 
@@ -2064,14 +2137,6 @@ def test_autocomplete_long_word_stops_before_the_pill(window, app) -> None:
 @pytest.mark.parametrize("colours", ["glacier", "ember"])
 @pytest.mark.parametrize("mode", ["dark", "light"])
 def test_sheet_colours_tell_parts_apart(colours, mode) -> None:
-    """Keywords aren't drawn like operators, tags aren't drawn like answers,
-    and comments and line numbers stay readable (at least 3:1 on the sheet)."""
-
-    def luminance(name: str) -> float:
-        c = QColor(name)
-        channels = [v / 255 for v in (c.red(), c.green(), c.blue())]
-        lin = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in channels]
-        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
 
     dark, light = themes.PALETTES[colours]
     t = dark if mode == "dark" else light
@@ -2088,7 +2153,7 @@ def test_autocomplete_suggests_months(window, app) -> None:
     pump(app)
     model = ed._completer.completionModel()
     assert "january" in [model.index(i, 0).data() for i in range(model.rowCount())]
-    assert "січня" in ed._static_words
+    assert "січня" in ed.vocabulary
     ed._completer.popup().hide()
 
 
@@ -2153,7 +2218,6 @@ def test_sheet_scrollbar_shows_while_scrolling_then_fades(window, app) -> None:
     pump(app)
     bar = window.editor.verticalScrollBar()
     assert isinstance(bar, SheetScrollBar)
-    # Settle layout and leave the scrollbar before simulating a scroll and idle period.
     QCoreApplication.sendEvent(bar, QEvent(QEvent.Type.Leave))
     timer = bar._hide_timer
     timer.stop()
@@ -2169,7 +2233,7 @@ def test_sheet_scrollbar_shows_while_scrolling_then_fades(window, app) -> None:
     assert bar.opacity == 0.0
     window.find_bar.open()
     window.find_bar.field.setText("percent")
-    assert bar.width() == 12 and window.editor.find_matches()  # marks stay on the bar
+    assert bar.width() == 12 and window.editor.find_matches()
     window.find_bar.close_bar()
 
 
@@ -2181,7 +2245,7 @@ def test_every_shortcut_belongs_to_one_action(window) -> None:
                 text = key.toString(QKeySequence.SequenceFormat.PortableText)
                 assert seen.setdefault(text, action.text()) == action.text(), text
     by_name = {a.text(): a for m in window.menuBar().findChildren(QMenu) for a in m.actions()}
-    assert by_name["Settings…"].shortcut() == QKeySequence("Ctrl+,")  # shown in the menu
+    assert by_name["Settings…"].shortcut() == QKeySequence("Ctrl+,")
     assert by_name["Keyboard Shortcuts"].shortcut() == QKeySequence(
         "Ctrl+Shift+K" if sys.platform == "darwin" else "Shift+F1"
     )
@@ -2199,12 +2263,35 @@ def test_ctrl_shift_backspace_deletes_to_the_line_start(window, app) -> None:
     assert ed.toPlainText() == "rent = $900\n a month"
     QTest.keyClick(ed, Qt.Key.Key_Delete, keys)
     assert ed.toPlainText() == "rent = $900\n"
-    QTest.keyClick(ed, Qt.Key.Key_Backspace, keys)  # at the start: joins the line above
+    QTest.keyClick(ed, Qt.Key.Key_Backspace, keys)
     assert ed.toPlainText() == "rent = $900"
     ed.undo()
     ed.undo()
-    assert ed.toPlainText() == "rent = $900\n a month"  # one undo step each
+    assert ed.toPlainText() == "rent = $900\n a month"
     ed.moveCursor(QTextCursor.MoveOperation.End)
+
+
+@pytest.mark.parametrize(
+    ("prefix", "suffix", "key", "expected"),
+    [
+        ("📌 ", "rent", "Ctrl+T", "📌 total rent"),
+        ("📌 1", " + 2", "Ctrl+L", "📌 line1 + 2"),
+        ("📌 ", " rent", "Tab", "📌 january rent"),
+    ],
+)
+def test_insert_after_emoji(window, prefix, suffix, key, expected) -> None:
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window)
+    ed = window.editor
+    ed.setFocus()
+    ed.setPlainText(prefix + suffix)
+    cur = ed.document().find(prefix)
+    cur.clearSelection()
+    ed.setTextCursor(cur)
+    if key == "Tab":
+        QTest.keyClicks(ed, "jan")
+    QTest.keySequence(ed, QKeySequence(key))
+    assert ed.toPlainText() == expected
 
 
 def test_ctrl_t_and_ctrl_l_type_total_and_references(window, app) -> None:
@@ -2220,14 +2307,14 @@ def test_ctrl_t_and_ctrl_l_type_total_and_references(window, app) -> None:
     window.build_menus()
     QTest.keyClick(ed, Qt.Key.Key_Return)
     QTest.keyClicks(ed, "2 *")
-    QTest.keySequence(ed, QKeySequence("Ctrl+L"))  # nothing typed: the answer above
+    QTest.keySequence(ed, QKeySequence("Ctrl+L"))
     QTest.keyClicks(ed, " + 1")
-    QTest.keySequence(ed, QKeySequence("Ctrl+L"))  # a number just typed: that line
+    QTest.keySequence(ed, QKeySequence("Ctrl+L"))
     assert ed.toPlainText().endswith("\n2 * prev + line1")
     pump(app)
     assert [ed.result_text(n) for n in (2, 3)] == ["$1,200.00", "$3,400.00"]
     ed.undo()
-    assert ed.toPlainText().endswith("\n2 * prev + 1")  # one undo step
+    assert ed.toPlainText().endswith("\n2 * prev + 1")
 
 
 @pytest.mark.parametrize("pane", ["tree", "results"])
@@ -2371,7 +2458,7 @@ def test_double_click_an_answer_inserts_a_reference(window, app) -> None:
     pump(app)
     last = ed.blockCount() - 1
     assert ed.result_text(last) == "$200.00"
-    QTest.mouseDClick(ed.results, Qt.MouseButton.LeftButton, pos=answer(last))  # its own line
+    QTest.mouseDClick(ed.results, Qt.MouseButton.LeftButton, pos=answer(last))
     assert ed.toPlainText().endswith("\nx = line2")
     assert ed.results.hasFocus()
     assert window.message_label.text() == window.t("reference_earlier_answer")
@@ -2388,8 +2475,8 @@ def test_hovering_a_variable_shows_its_value(window, app) -> None:
     over = ed.cursorRect(cur).center()
     assert ed.hint_at(over) == "$900.00"
     cur.setPosition(block.position() + len("rent * 1"))
-    assert ed.hint_at(ed.cursorRect(cur).center()) == ""  # over the number
-    assert ed.hint_at(over + type(over)(400, 0)) == ""  # past the end of the line
+    assert ed.hint_at(ed.cursorRect(cur).center()) == ""
+    assert ed.hint_at(over + type(over)(400, 0)) == ""
 
 
 def test_help_sheet_ignores_the_insert_keys(window, app) -> None:
@@ -2402,51 +2489,18 @@ def test_help_sheet_ignores_the_insert_keys(window, app) -> None:
     assert ed.toPlainText() == before
 
 
-class FakeSpell(SpellChecker):
-    """Knows a few typos; no Hunspell needed."""
-
-    TYPOS = {"teh": ["the", "tech"], "rnet": ["rent"], "оредна": ["оренда"]}
-
-    def _check(self, word: str) -> bool:
-        if word in self.own or word in self.ignored:
-            return True
-        return word.lower() not in self.TYPOS
-
-    def suggest(self, word: str, limit: int = 5) -> list[str]:
-        return self.TYPOS.get(word.lower(), [])[:limit]
-
-
-def underlined(editor, line: int) -> list[str]:
-    block = editor.document().findBlockByNumber(line)
-    return [
-        block.text()[r.start : r.start + r.length]
-        for r in block.layout().formats()
-        if r.format.underlineStyle() == QTextCharFormat.UnderlineStyle.SpellCheckUnderline
-    ]
-
-
-def spell_window(window, app, text: str, tmp_path: Path) -> FakeSpell:
-    window.new_sheet("")
-    spell = FakeSpell(tmp_path / "words.txt")
-    window.editor.set_spell_checker(spell)
-    window.editor.setPlainText(text)
-    window.editor.moveCursor(QTextCursor.MoveOperation.Start)
-    pump(app)
-    return spell
-
-
 def test_spelling_underlines_prose_only(window, app, tmp_path: Path) -> None:
     text = "teh = 5\nrnet: teh + 2 // оредна\n# teh plan\nteh"
     spell_window(window, app, text, tmp_path)
     ed = window.editor
-    assert underlined(ed, 0) == []  # a variable name is the user's to choose
-    assert underlined(ed, 1) == ["rnet", "оредна"]  # label and comment; teh is the variable
-    assert underlined(ed, 2) == ["teh"]  # heading
+    assert underlined(ed, 0) == []
+    assert underlined(ed, 1) == ["rnet", "оредна"]
+    assert underlined(ed, 2) == ["teh"]
     ed.moveCursor(QTextCursor.MoveOperation.End)
     ed.insertPlainText("\nrnet = 5")
     ed.moveCursor(QTextCursor.MoveOperation.Start)
     ed.highlighter.rehighlightBlock(ed.document().lastBlock())
-    assert underlined(ed, 4) == []  # The editor hasn't calculated the new line yet.
+    assert underlined(ed, 4) == []
     ed.recalculate()
     assert underlined(ed, 4) == []
     window.set_plain_mode(True)
@@ -2538,12 +2592,26 @@ def test_result_warnings_show_on_hover_and_stay_out_of_copied_answers(window, ap
 def test_spelling_waits_until_the_word_is_typed(window, app, tmp_path: Path) -> None:
     spell_window(window, app, "", tmp_path)
     ed = window.editor
+    ed.insertPlainText("📌 ")
     QTest.keyClicks(ed, "rent teh")
     pump(app)
-    assert underlined(ed, 0) == []  # the cursor is still on it
+    assert underlined(ed, 0) == []
     QTest.keyClicks(ed, " ")
     pump(app)
     assert underlined(ed, 0) == ["teh"]
+
+
+def test_spelling_after_emoji(window, app, tmp_path: Path) -> None:
+    spell_window(window, app, "📌 teh", tmp_path)
+    ed = window.editor
+    assert underlined(ed, 0) == ["teh"]
+    menu = ed.context_menu(line_pos(ed, 0, 4))
+    suggestion = menu.actions()[0]
+    assert suggestion.text() == "the"
+    suggestion.trigger()
+    assert ed.toPlainText() == "📌 the"
+    ed.undo()
+    assert ed.toPlainText() == "📌 teh"
 
 
 def test_spelling_menu_replaces_adds_and_ignores(window, app, tmp_path: Path) -> None:
@@ -2565,9 +2633,9 @@ def test_spelling_menu_replaces_adds_and_ignores(window, app, tmp_path: Path) ->
     actions[0].trigger()
     assert ed.toPlainText() == "pay the rnet // оредна"
 
-    menu_at("rnet")[-2].trigger()  # Add to Dictionary
+    menu_at("rnet")[-2].trigger()
     assert (tmp_path / "words.txt").read_text(encoding="utf-8") == "rnet\n"
-    menu_at("оредна")[-1].trigger()  # Ignore
+    menu_at("оредна")[-1].trigger()
     assert "оредна" in spell.ignored
     pump(app)
     assert underlined(ed, 0) == []
@@ -2598,7 +2666,6 @@ def test_no_spelling_in_read_only_sheets(window, app, tmp_path: Path) -> None:
 
 
 def pretend_os(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
-    """Make spell check act as on `key` ("linux", "darwin", ...), whatever OS runs the tests."""
     monkeypatch.setattr(spelling, "platform_key", lambda: key)
     monkeypatch.setattr(settings_dialog, "platform_key", lambda: key)
 
@@ -2607,8 +2674,8 @@ def test_spelling_toggle_and_settings(window, app, monkeypatch: pytest.MonkeyPat
     pretend_os(monkeypatch, "linux")
     status = Status(library=True, dictionaries={"en-US": "/x/en_US"})
     window.spell_status = status
-    window._spell = FakeSpell()
-    window._spell.sources = status.selected()
+    window.spelling.checker = FakeSpell()
+    window.spelling.checker.sources = status.selected()
     window.build_menus()
     view = window.menuBar().actions()[2].menu()
     act = next(a for a in view.actions() if a.text() == "Check Spelling")
@@ -2616,7 +2683,7 @@ def test_spelling_toggle_and_settings(window, app, monkeypatch: pytest.MonkeyPat
     assert act.shortcut() == QKeySequence("Ctrl+Alt+S" if sys.platform == "darwin" else "F7")
 
     window._toggle_spelling()
-    assert window.settings.spell_check and window.editor.spell is window._spell
+    assert window.settings.spell_check and window.editor.spell is window.spelling.checker
     assert Settings.load().spell_check
     dlg = SettingsDialog(window.settings, window.t, window)
     assert dlg.spell_check.isEnabled() and dlg.spell_check.isChecked()
@@ -2830,7 +2897,7 @@ def test_spelling_greyed_out_without_hunspell(
     dlg = SettingsDialog(window.settings, window.t, window)
     assert not dlg.spell_check.isEnabled()
     assert hint in dlg.spell_hint.text()
-    assert dlg.result_settings().spell_check  # kept for when Hunspell turns up
+    assert dlg.result_settings().spell_check
 
 
 MAC_DICTS = (
@@ -2903,7 +2970,6 @@ def test_spell_hint(
     assert settings_dialog.spell_hint(status, partial(tr, "en")) == hint
 
 
-# Look for dictionaries before the tests move HOME. On macOS they're in ~/Library/Spelling.
 SYSTEM_SPELLING = probe()
 
 
@@ -2950,7 +3016,7 @@ def test_selecting_uk_english_changes_spelling_in_the_open_sheet(window, app, mo
     assert Settings.load().spell_english == "en-GB"
     assert underlined(window.editor, 0) == ["color"]
     assert "colour" in british.suggest("color")
-    assert british.check("colur")  # words ignored earlier in the session still pass
+    assert british.check("colur")
 
     messages = []
     monkeypatch.setattr(window, "_show_spelling_warning", messages.append)
@@ -2974,7 +3040,6 @@ def test_selecting_uk_english_changes_spelling_in_the_open_sheet(window, app, mo
 def test_spelling_loads_real_dictionaries_in_background(
     window, app, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # the window looks in the test's HOME, so point it at the dictionaries found above
     directories = {str(Path(base).parent) for base in SYSTEM_SPELLING.dictionaries.values()}
     monkeypatch.setenv("DICPATH", os.pathsep.join(sorted(directories)))
     window.spell_status = probe()
@@ -2987,7 +3052,6 @@ def test_spelling_loads_real_dictionaries_in_background(
 
 
 def menu_rows(menu: QMenu) -> list[str]:
-    """The menu as text: each item's name without its shortcut, "---" for a line."""
     return ["---" if a.isSeparator() else a.text().split("\t")[0] for a in menu.actions()]
 
 
@@ -3008,10 +3072,18 @@ def test_right_click_menu_copies_the_edit_menu(window, app) -> None:
     pump(app)
     menu = ed.context_menu(line_pos(ed, 1))
     assert menu_rows(menu) == [
-        "Undo", "Redo", "---",
-        "Cut", "Copy", "Paste", "Select All", "---",
-        "Comment Line", "Copy Line Result", "Insert Line Reference",
-    ]  # fmt: skip
+        "Undo",
+        "Redo",
+        "---",
+        "Cut",
+        "Copy",
+        "Paste",
+        "Select All",
+        "---",
+        "Comment Line",
+        "Copy Line Result",
+        "Insert Line Reference",
+    ]
     edit_menu = window.menuBar().actions()[1].menu()
     keys = {
         a.text(): a.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
@@ -3021,11 +3093,11 @@ def test_right_click_menu_copies_the_edit_menu(window, app) -> None:
         if act.isSeparator():
             continue
         name, _, shortcut = act.text().partition("\t")
-        assert shortcut == keys[name], name  # the same keys as the Edit menu
+        assert shortcut == keys[name], name
         assert not act.icon().isNull(), name
     enabled = {a.text().split("\t")[0]: a.isEnabled() for a in menu.actions()}
     assert enabled["Undo"] and not enabled["Redo"]
-    assert not enabled["Cut"] and not enabled["Copy"]  # nothing selected
+    assert not enabled["Cut"] and not enabled["Copy"]
     assert enabled["Paste"] and enabled["Copy Line Result"]
 
     next(a for a in menu.actions() if a.text().startswith("Comment Line")).trigger()
@@ -3046,8 +3118,11 @@ def test_right_click_menu_in_read_only_sheets(window, app) -> None:
     assert ed.isReadOnly()
     ed.moveCursor(QTextCursor.MoveOperation.Start)
     assert menu_rows(ed.context_menu(line_pos(ed, 0))) == [
-        "Copy", "Select All", "---", "Copy Line Result",
-    ]  # fmt: skip
+        "Copy",
+        "Select All",
+        "---",
+        "Copy Line Result",
+    ]
 
 
 def test_right_click_menu_puts_spelling_first(window, app, tmp_path: Path) -> None:
@@ -3060,17 +3135,15 @@ def test_right_click_menu_puts_spelling_first(window, app, tmp_path: Path) -> No
     assert rows[:5] == ["the", "tech", "---", "Add to Dictionary", "Ignore"]
     assert rows[5:7] == ["---", "Undo"]
     assert not menu.actions()[3].icon().isNull() and not menu.actions()[4].icon().isNull()
-    assert menu_rows(ed.context_menu(line_pos(ed, 0, 9)))[0] == "Undo"  # "rent" is fine
+    assert menu_rows(ed.context_menu(line_pos(ed, 0, 9)))[0] == "Undo"
 
 
 def test_right_click_menus_show_icons_on_macos(window, app, tmp_path: Path) -> None:
-    # Qt hides every menu icon on macOS by default. Do the same here.
     app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, True)
     try:
-        icons_shown: list[list[bool]] = []  # for each menu, whether each icon shows
+        icons_shown: list[list[bool]] = []
 
         def look_and_close() -> None:
-            # No assert here. Qt only prints a failure inside a timer, and the menu would stay open.
             menu = QApplication.activePopupWidget()
             if isinstance(menu, QMenu):
                 icons_shown.append(
@@ -3082,12 +3155,12 @@ def test_right_click_menus_show_icons_on_macos(window, app, tmp_path: Path) -> N
         spell_window(window, app, "pay teh rent", tmp_path)
         ed = window.editor
         QTimer.singleShot(0, look_and_close)
-        ed.show_menu(ed.context_menu(line_pos(ed, 0, 5)), QPoint())  # on a misspelled word
+        ed.show_menu(ed.context_menu(line_pos(ed, 0, 5)), QPoint())
         QTimer.singleShot(0, look_and_close)
         window.sidebar._menu(QPoint(5, 5))
         assert len(icons_shown) == 2
         assert all(icons and all(icons) for icons in icons_shown)
-        assert not window._actions["new_note"].isIconVisibleInMenu()  # the menu bar still has none
+        assert not window._actions["new_note"].isIconVisibleInMenu()
     finally:
         app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
 
@@ -3098,7 +3171,6 @@ def test_right_click_moves_the_cursor_unless_on_the_selection(
     shown = []
     window.new_sheet("")
     ed = window.editor
-    # Qt's own exec would wait for a click
     monkeypatch.setattr(ed, "show_menu", lambda menu, where: shown.append(menu_rows(menu)))
     ed.setPlainText("first line\nsecond line\nthird line")
     pump(app)
@@ -3112,31 +3184,30 @@ def test_right_click_moves_the_cursor_unless_on_the_selection(
 
     ed.moveCursor(QTextCursor.MoveOperation.Start)
     right_click(2, 3)
-    assert ed.textCursor().blockNumber() == 2  # Comment Line now acts on the clicked line
+    assert ed.textCursor().blockNumber() == 2
     assert shown and shown[-1][0] == "Undo"
 
     cur = ed.textCursor()
     cur.setPosition(0)
-    cur.setPosition(5, QTextCursor.MoveMode.KeepAnchor)  # "first"
+    cur.setPosition(5, QTextCursor.MoveMode.KeepAnchor)
     ed.setTextCursor(cur)
     right_click(0, 2)
-    assert ed.textCursor().selectedText() == "first"  # Cut and Copy keep the selection
+    assert ed.textCursor().selectedText() == "first"
 
     origin = QPoint(0, 0)
     event = QContextMenuEvent(QContextMenuEvent.Reason.Keyboard, origin, origin)
-    QApplication.sendEvent(ed.viewport(), event)  # the Menu key: stays where it is
+    QApplication.sendEvent(ed.viewport(), event)
     assert ed.textCursor().selectedText() == "first"
     assert len(shown) == 3
 
 
 def test_menu_stays_whole_on_screen() -> None:
-    """The numbers from a 1603x868 laptop screen where Qt put the menu at the very top."""
     screen = QRect(0, 0, 1603, 868)
     menu = QSize(281, 502)
-    assert fit_menu(QPoint(495, 100), menu, screen) == QPoint(495, 100)  # fits below
-    assert fit_menu(QPoint(495, 800), menu, screen) == QPoint(495, 298)  # fits above
-    assert fit_menu(QPoint(495, 417), menu, screen) == QPoint(495, 366)  # neither: low
-    assert fit_menu(QPoint(5, 50), QSize(100, 2000), screen) == QPoint(5, 0)  # too tall
+    assert fit_menu(QPoint(495, 100), menu, screen) == QPoint(495, 100)
+    assert fit_menu(QPoint(495, 800), menu, screen) == QPoint(495, 298)
+    assert fit_menu(QPoint(495, 417), menu, screen) == QPoint(495, 366)
+    assert fit_menu(QPoint(5, 50), QSize(100, 2000), screen) == QPoint(5, 0)
 
 
 TOP = Qt.WindowType.WindowStaysOnTopHint
@@ -3190,8 +3261,6 @@ def test_always_on_top_menu_toggles_without_losing_placement_or_edits(
         assert window.editor.document() is document
         assert window.editor.toPlainText() == "2 + 2 + 1"
         assert window.editor.textCursor().position() == cursor
-        # Offscreen activation is unreliable after flag changes; check the request
-        # and remembered focus here, and keyboard focus on a real desktop.
         assert window.focusWidget() is window.editor
         assert len(activation_requests) - requests_before == int(was_active)
 
@@ -3336,7 +3405,7 @@ def test_a_message_takes_the_place_of_the_total(window, app) -> None:
     assert message.isVisible() and not window.total_label.isVisible()
     assert abs(off_centre(message, app)) <= 2
     assert window.rates_label.isVisible()
-    window._message_timer.timeout.emit()  # its time is up
+    window._message_timer.timeout.emit()
     assert window.total_label.isVisible() and not message.isVisible()
 
 
@@ -3353,13 +3422,12 @@ class FakeReply:
     def read(self, _max: int) -> QByteArray:
         return QByteArray(self._body)
 
-    def deleteLater(self) -> None:  # noqa: N802
+    def deleteLater(self) -> None:
         pass
 
 
 @pytest.fixture
 def about(window, app, monkeypatch: pytest.MonkeyPatch):
-    """Help → About, opened from the menu, with the check to GitHub held back."""
     opened = []
     monkeypatch.setattr(AboutDialog, "check", lambda self: None)
     monkeypatch.setattr(AboutDialog, "exec", lambda self: opened.append(self) or 0)

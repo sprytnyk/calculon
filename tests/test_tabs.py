@@ -5,10 +5,10 @@ from PySide6.QtGui import QKeySequence
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox, QToolButton
 
-from calculon import sessions
+from calculon.repositories import sessions
 from calculon.ui.editor import sheet_text
 from calculon.ui.settings_dialog import SettingsDialog
-from tests.test_ui import pump
+from tests.qt_helpers import pump
 
 
 def press(window, keys):
@@ -375,9 +375,11 @@ def test_switch_workspaces_restores_each_layout(window, tmp_path, monkeypatch):
     window.new_note()
     window.editor.insertPlainText("first note")
     window.tabs.moveTab(2, 0)
+    window.sidebar._find("section", "").setExpanded(False)
     switch(second)
     assert window.tabs.count() == 1
     assert not window.sidebar.expanded
+    assert window.sidebar._find("section", "").isExpanded()
     window.new_note()
     window.editor.insertPlainText("second note")
     switch(first)

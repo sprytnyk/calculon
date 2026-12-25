@@ -1,20 +1,3 @@
-"""Make the README's demo and the website's pictures in dark and light mode:
-
-- docs/demo.gif: the Lviv trip sheet typed out in Glacier, then Ember.
-- docs/screenshot.png and docs/screenshot-uk.png: the link previews of the English and
-  Ukrainian pages, with the trip sheet in each language.
-- docs/screenshot-small.png: a short sheet in a small square window, in focus mode, on a
-  square picture.
-
-Light-mode files end in -light. The screenshots sit on soft glows of the theme's
-colours. The link previews are 2400 x 1260.
-
-Run with: make gif (needs ffmpeg)
-
-It drives the real app offscreen, with HOME and the XDG directories in a temp dir so
-nothing touches your own settings or sheets. Rates come from the bundled snapshot.
-"""
-
 import os
 import shutil
 import subprocess
@@ -55,57 +38,57 @@ MARGIN = 48 * SCALE
 RADIUS = 10 * SCALE
 SMALL = 540
 SQUARE = SMALL * SCALE + 2 * MARGIN
-# 4 x 4 ordered dither, what each pixel adds before it's rounded down to 8 bits
 BAYER = [
     [(n + 0.5) / 16 for n in row]
     for row in ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
 ]
 
 LVIV = {
-    "en": """# Weekend in Lviv
-train = 2 × 850 UAH in EUR
-hotel = 2 nights × 1,900 UAH in EUR
-coffee = 4 × 180 UAH in EUR
-museum = 2 × 250 UAH in EUR
-
-# Units and time
-5 km in miles
-3 hours 20 min in minutes
-time in Tokyo
-days until 25 December
-sqrt(2) + 2^10
-""",
-    "uk": """# Вихідні у Львові
-потяг = 2 × 850 грн у EUR
-готель = 2 ночі × 1 900 грн у EUR
-кава = 4 × 180 грн у EUR
-музей = 2 × 250 грн у EUR
-
-# Одиниці й час
-5 км у милях
-3 години 20 хв у хвилинах
-час у Токіо
-днів до 25 грудня
-sqrt(2) + 2^10
-""",
+    "en": (
+        "# Weekend in Lviv\n"
+        "train = 2 × 850 UAH in EUR\n"
+        "hotel = 2 nights × 1,900 UAH in EUR\n"
+        "coffee = 4 × 180 UAH in EUR\n"
+        "museum = 2 × 250 UAH in EUR\n"
+        "\n"
+        "# Units and time\n"
+        "5 km in miles\n"
+        "3 hours 20 min in minutes\n"
+        "time in Tokyo\n"
+        "days until 25 December\n"
+        "sqrt(2) + 2^10\n"
+    ),
+    "uk": (
+        "# Вихідні у Львові\n"
+        "потяг = 2 × 850 грн у EUR\n"
+        "готель = 2 ночі × 1 900 грн у EUR\n"
+        "кава = 4 × 180 грн у EUR\n"
+        "музей = 2 × 250 грн у EUR\n"
+        "\n"
+        "# Одиниці й час\n"
+        "5 км у милях\n"
+        "3 години 20 хв у хвилинах\n"
+        "час у Токіо\n"
+        "днів до 25 грудня\n"
+        "sqrt(2) + 2^10\n"
+    ),
 }
 LVIV_SHEET = {"en": "Trips/Lviv.txt", "uk": "Подорожі/Львів.txt"}
 
-# short lines from the sheet above, for a small square window
-SHORT = """# Weekend in Lviv
-train = 2 × 850 UAH in EUR
-hotel = 2 × 1,900 UAH in EUR
-coffee = 4 × 180 UAH in EUR
-museum = 2 × 250 UAH in EUR
+SHORT = (
+    "# Weekend in Lviv\n"
+    "train = 2 × 850 UAH in EUR\n"
+    "hotel = 2 × 1,900 UAH in EUR\n"
+    "coffee = 4 × 180 UAH in EUR\n"
+    "museum = 2 × 250 UAH in EUR\n"
+    "\n"
+    "# Units and time\n"
+    "5 km in miles\n"
+    "3 hours in minutes\n"
+    "days until 25 December\n"
+    "sqrt(2) + 2^10\n"
+)
 
-# Units and time
-5 km in miles
-3 hours in minutes
-days until 25 December
-sqrt(2) + 2^10
-"""
-
-# the other sheets in the sidebar; the first one is pinned
 OTHER_SHEETS = {
     "en": {
         "Budget.txt": "# Budget\nrent = $1,450\nfood = $600\nrent + food\n",
@@ -131,14 +114,14 @@ OTHER_SHEETS = {
 
 @dataclass(frozen=True)
 class Shot:
-    file: str  # in docs/
+    file: str
     lang: str
-    sheet: str  # the open sheet, as a path in the sheets directory
+    sheet: str
     text: str
     size: tuple[int, int] = SIZE
     focus: bool = False
     results_width: int = 260
-    picture: tuple[int, int] = PREVIEW  # the saved file, with the window in the middle
+    picture: tuple[int, int] = PREVIEW
 
 
 SHOTS = [
@@ -158,7 +141,6 @@ SHOTS = [
 
 
 def isolate(home: Path) -> None:
-    """Point HOME, APPDATA and the XDG directories at home, before Qt looks them up."""
     os.environ.update(
         HOME=str(home),
         APPDATA=str(home / "AppData" / "Roaming"),
@@ -172,7 +154,6 @@ def isolate(home: Path) -> None:
 def open_window(
     directory: Path, lang: str, sheet: str, text: str, theme: Theme, *, focus: bool = False
 ) -> MainWindow:
-    """Create the sample sheets and open the selected one in Glacier."""
     store = SheetStore(directory)
     sheets = {**OTHER_SHEETS[lang], sheet: text}
     for rel, body in sheets.items():
@@ -205,7 +186,6 @@ def settle() -> None:
 
 
 def record(directory: Path, theme: Theme) -> list[tuple[Path, float]]:
-    """Save a PNG per step into directory. Return each with how long it shows."""
     window = open_window(directory / "sheets", "en", LVIV_SHEET["en"], "", theme)
     window.resize(*SIZE)
     window.show()
@@ -245,7 +225,7 @@ def screenshot(directory: Path, shot: Shot, theme: Theme) -> QImage:
     window = open_window(directory, shot.lang, shot.sheet, shot.text, theme, focus=shot.focus)
     window.resize(*shot.size)
     window.show()
-    window.editor.set_results_width(shot.results_width)  # after show(): it caps at half the width
+    window.editor.set_results_width(shot.results_width)
     window.editor.setFocus()
     window.editor.moveCursor(QTextCursor.MoveOperation.Start)
     try:
@@ -258,7 +238,6 @@ def screenshot(directory: Path, shot: Shot, theme: Theme) -> QImage:
 
 
 def backdrop(size: tuple[int, int], theme: Theme) -> QImage:
-    """Draw soft glows in the theme's colours and dither them to avoid banding."""
     width, height = size
     image = QImage(width, height, QImage.Format.Format_RGBA64)
     image.fill(QColor(theme.bg))
@@ -270,7 +249,6 @@ def backdrop(size: tuple[int, int], theme: Theme) -> QImage:
         for i in range(11):
             s = i / 10
             tint = QColor(colour)
-            # fades out smoothly, with no ring at the edge
             tint.setAlphaF(opacity * (1 - s * s * (3 - 2 * s)))
             glow.setColorAt(s, tint)
         painter.fillRect(image.rect(), glow)
@@ -279,7 +257,6 @@ def backdrop(size: tuple[int, int], theme: Theme) -> QImage:
 
 
 def _dither_to_rgb888(image: QImage) -> QImage:
-    """Convert an RGBA64 image to 8-bit RGB with ordered dithering."""
     width, height = image.width(), image.height()
     rgba = array("H", image.constBits().tobytes())
     rgb = bytearray(width * height * 3)
@@ -296,7 +273,6 @@ def _dither_to_rgb888(image: QImage) -> QImage:
 
 
 def framed(window: QImage, size: tuple[int, int], theme: Theme) -> QImage:
-    """The window with round corners and a shadow, in the middle of the backdrop."""
     room = (size[0] - 2 * MARGIN, size[1] - 2 * MARGIN)
     scale = min(room[0] / window.width(), room[1] / window.height(), 1)
     shown = window.scaled(
@@ -313,7 +289,6 @@ def framed(window: QImage, size: tuple[int, int], theme: Theme) -> QImage:
     path.addRoundedRect(QRectF(rounded.rect()), RADIUS, RADIUS)
     painter.setClipPath(path)
     painter.drawImage(0, 0, shown)
-    # Keep the window edge visible against the backdrop.
     painter.setClipping(False)
     painter.setPen(QColor(255, 255, 255, 36) if theme.is_dark else QColor(theme.border))
     painter.drawRoundedRect(QRectF(rounded.rect()).adjusted(0.5, 0.5, -0.5, -0.5), RADIUS, RADIUS)
@@ -337,11 +312,9 @@ def framed(window: QImage, size: tuple[int, int], theme: Theme) -> QImage:
 
 
 def write_gif(frames: list[tuple[Path, float]], gif: Path) -> None:
-    """Join the frames with ffmpeg, using one shared palette of flat UI colours."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("ffmpeg isn't installed")
     lines = [f"file '{path}'\nduration {seconds}" for path, seconds in frames]
-    # ffmpeg skips the last duration unless the last file is listed again
     lines.append(f"file '{frames[-1][0]}'")
     playlist = frames[0][0].parent / "frames.txt"
     playlist.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -364,7 +337,7 @@ def main() -> int:
         QCoreApplication.setApplicationName("Calculon")
         app = QApplication(sys.argv)
         app.setDesktopFileName("calculon")
-        rates.RatesService.refresh = lambda self: None  # keep the bundled snapshot
+        rates.RatesService.refresh = lambda self: None
         for theme in (GLACIER_DARK, GLACIER_LIGHT):
             suffix = "" if theme.is_dark else "-light"
             captures = directory / theme.name

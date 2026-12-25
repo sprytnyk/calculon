@@ -1,0 +1,47 @@
+QLineEdit, QComboBox, QAbstractSpinBox {
+    background: $bg; color: $text; border: 1px solid $border;
+    border-radius: 8px; padding: 5px 10px; min-height: 22px;
+    selection-background-color: $selection; selection-color: $text; }
+QLineEdit:hover, QComboBox:hover, QAbstractSpinBox:hover { border-color: $muted; }
+QLineEdit:focus, QComboBox:focus, QComboBox:on, QAbstractSpinBox:focus {
+    border-color: $accent; }
+QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled { color: $muted; }
+QComboBox QLineEdit, QAbstractSpinBox QLineEdit {
+    border: none; background: transparent; padding: 0; min-height: 0; }
+QComboBox { combobox-popup: 0; }
+QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right;
+    width: 28px; border: none; background: transparent; }
+QComboBox::down-arrow { image: url("$down"); width: 12px; height: 12px; }
+QComboBox::down-arrow:on { image: url("$up"); }
+QComboBox QAbstractItemView {
+    background: $surface; color: $text; border: 1px solid $border;
+    border-top-color: $edge; padding: 4px; outline: 0; }
+QComboBox QAbstractItemView::item { padding: 6px 10px; min-height: 22px;
+    border-radius: 6px; }
+QComboBox QAbstractItemView::item:selected,
+QComboBox QAbstractItemView::item:hover { background: $selection; color: $text; }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
+    subcontrol-origin: border; width: 24px; border: none; background: transparent; }
+QAbstractSpinBox::up-button { subcontrol-position: top right;
+    border-top-right-radius: 8px; }
+QAbstractSpinBox::down-button { subcontrol-position: bottom right;
+    border-bottom-right-radius: 8px; }
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {
+    background: $surface; }
+QAbstractSpinBox::up-arrow { image: url("$up"); width: 10px; height: 10px; }
+QAbstractSpinBox::down-arrow { image: url("$down"); width: 10px; height: 10px; }
+QPushButton { background: $surface; color: $text; border: 1px solid $border;
+    border-top-color: $edge; border-radius: 9px; padding: 7px 18px; min-width: 64px; }
+QPushButton:hover { border-color: $muted; }
+QPushButton:pressed { background: $selection; }
+QPushButton:focus { border-color: $accent; }
+QPushButton#primary {
+    background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+                                stop: 0 $fill_top, stop: 1 $fill);
+    border: 1px solid $fill; border-top-color: $fill_top;
+    color: $on_fill; font-weight: 600; }
+QPushButton#primary:hover {
+    background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+                                stop: 0 $fill_top, stop: 1 $hover);
+    border-color: $hover; border-top-color: $fill_top; }
+QPushButton#primary:pressed { background: $fill; border-color: $fill; }

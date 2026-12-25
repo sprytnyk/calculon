@@ -1,5 +1,3 @@
-"""UI text in English and Ukrainian."""
-
 from . import en, uk
 
 LANGUAGES = {"en": "English", "uk": "Українська"}

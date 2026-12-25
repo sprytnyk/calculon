@@ -1,23 +1,16 @@
-"""The sheet editor: text on the left, results in a column on the right."""
-
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
-    QEasingCurve,
     QEvent,
-    QModelIndex,
     QObject,
     QPoint,
     QRect,
-    QRectF,
     QSignalBlocker,
     QSize,
     Qt,
     QTimer,
-    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -27,18 +20,11 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QGuiApplication,
-    QHideEvent,
     QInputMethodEvent,
     QKeyEvent,
     QKeySequence,
-    QMouseEvent,
-    QPainter,
-    QPen,
     QStandardItem,
     QStandardItemModel,
-    QSyntaxHighlighter,
-    QTextBlock,
-    QTextCharFormat,
     QTextCursor,
     QTextDocument,
     QTextFormat,
@@ -49,47 +35,41 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextDocumentLayout,
     QPlainTextEdit,
-    QScrollBar,
-    QStyle,
-    QStyledItemDelegate,
-    QStyleOptionSlider,
-    QStyleOptionViewItem,
     QTextEdit,
     QToolTip,
     QWidget,
 )
 
 from ..engine import Config, FormatOptions, RateTable, SheetResult, evaluate_sheet
-from ..engine import ukrainian as UK
-from ..engine import units as U
-from ..engine.currency import KNOWN_CODES
 from ..engine.diagnostics import Diagnostic
-from ..engine.interpreter import AGGREGATES, FUNCTIONS, KEYWORDS, ROUNDERS
-from ..engine.months import MONTHS
 from ..engine.numbers import number_sample
 from ..engine.sheet import INPUT_WARNINGS
-from ..spelling import SpellChecker, misspelled, words
+from ..services.completion import KIND_ORDER as KIND_ORDER
+from ..services.completion import CompletionService
+from ..spelling import SpellChecker, words
 from ..translations import tr
 from . import icons, vim
+from .editor_widgets import (
+    KIND_ROLE,
+    NO_WORD,
+    CompletionDelegate,
+    Highlighter,
+    LineNumbers,
+    ResultsArea,
+    SheetScrollBar,
+    text_offsets,
+)
 from .theme import Theme
 
 if TYPE_CHECKING:
     from side_vim import Mode
 
 WORD_RE = re.compile(r"[^\W\d_][\w]*$")
-LINE_NUMBER_RE = re.compile(r"(?<![\w.,])\d+$")  # "12" just before the cursor, on its own
-SYMBOL_RUN = re.compile(r"[-=<>!+*/|&:~.^%]{2,}")
+LINE_NUMBER_RE = re.compile(r"(?<![\w.,])\d+$")
 MIN_RESULTS_WIDTH = 120
 COMMENT_PREFIX = "// "
 DOCUMENT_MARGIN = 14
-MAX_MATCHES = 2000  # find highlights at most this many
-KIND_ROLE = Qt.ItemDataRole.UserRole + 1
-# autocomplete: the order kinds are listed in, and the colour each gets
-KIND_ORDER = ("variable", "function", "currency", "unit", "keyword")
-# Skip these spans when checking spelling.
-NOT_PROSE = INPUT_WARNINGS.keys() | {"number", "unit", "variable", "keyword", "operator", "tag"}
-NO_WORD = (-1, -1)
-# the right-click menu: the Edit menu's items in groups, by their names in main_window
+MAX_MATCHES = 2000
 EDIT_MENU = (
     ("undo", "redo"),
     ("cut", "copy", "paste", "select_all"),
@@ -99,18 +79,16 @@ READ_ONLY_MENU = frozenset({"copy", "select_all", "copy_result"})
 
 
 def sheet_text(document: QTextDocument) -> str:
-    # Qt's plain text also replaces non-breaking spaces with ordinary spaces.
     return document.toRawText().replace("\u2029", "\n")
 
 
-def text_offsets(text: str) -> range | list[int]:
-    """Map Python character offsets to Qt's UTF-16 positions."""
-    if all(ord(ch) <= 0xFFFF for ch in text):
-        return range(len(text) + 1)
-    offsets = [0]
-    for ch in text:
-        offsets.append(offsets[-1] + (2 if ord(ch) > 0xFFFF else 1))
-    return offsets
+def block_text_and_index(cursor: QTextCursor) -> tuple[str, int]:
+    block = cursor.block()
+    text = block.text()
+    index = cursor.positionInBlock()
+    if block.length() != len(text) + 1:
+        index = bisect_left(text_offsets(text), index)
+    return text, index
 
 
 def visible_tooltip() -> str:
@@ -118,11 +96,6 @@ def visible_tooltip() -> str:
 
 
 def fit_menu(click: QPoint, size: QSize, screen: QRect) -> QPoint:
-    """Where a menu opened at `click` goes so all of it stays on `screen`.
-
-    Below the click if it fits, above it if that fits, else as low as fits. Left to
-    itself, Qt puts a menu that fits neither below nor above at the top of the screen.
-    """
     bottom = screen.y() + screen.height()
     if click.y() + size.height() <= bottom:
         y = click.y()
@@ -134,9 +107,6 @@ def fit_menu(click: QPoint, size: QSize, screen: QRect) -> QPoint:
 
 
 class NumberedMenu(QMenu):
-    """A menu whose first nine items also go by the keys 1 to 9, as vim's z= list does.
-    Qt's &1 menu shortcuts would do this, but macOS turns them off."""
-
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.numbered: list[QAction] = []
@@ -146,7 +116,7 @@ class NumberedMenu(QMenu):
         for n, act in enumerate(self.numbered, 1):
             act.setText(f"{n} {act.text()}")
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         text = event.text()
         number = int(text) if len(text) == 1 and text in "123456789" else 0
         if 1 <= number <= len(self.numbered):
@@ -156,581 +126,27 @@ class NumberedMenu(QMenu):
         super().keyPressEvent(event)
 
 
-class Highlighter(QSyntaxHighlighter):
-    def __init__(self, editor: SheetEdit, theme: Theme):
-        # parented to the editor, not a document: documents come and go with sheets
-        super().__init__(editor)
-        self.editor = editor
-        self.spans: list[list[tuple[int, int, str]]] = []
-        self.check: Callable[[str], bool] | None = None  # set while spell check is on
-        self.typing: tuple[int, int] = NO_WORD  # (block, start) of the word being typed
-        self.set_theme(theme)
-
-    def set_theme(self, theme: Theme) -> None:
-        def fmt(color: str, bold: bool = False, italic: bool = False) -> QTextCharFormat:
-            f = QTextCharFormat()
-            f.setForeground(QColor(color))
-            if bold:
-                f.setFontWeight(QFont.Weight.Bold)
-            if italic:
-                f.setFontItalic(True)
-            return f
-
-        self.formats = {
-            "number": fmt(theme.number),
-            "unit": fmt(theme.unit),
-            "variable": fmt(theme.variable),
-            "keyword": fmt(theme.keyword),
-            "operator": fmt(theme.operator),
-            "comment": fmt(theme.comment, italic=True),
-            "heading": fmt(theme.heading, bold=True),
-            "label": fmt(theme.label, bold=True),
-            "tag": fmt(theme.tag),
-        }
-        self.misspelled_color = QColor(theme.misspelled)
-        self._warning_format = fmt(theme.number)
-        self._warning_format.setUnderlineStyle(QTextCharFormat.UnderlineStyle.WaveUnderline)
-        self._warning_format.setUnderlineColor(QColor(theme.invalid_number))
-
-    def misspelled(self, n: int, text: str) -> list[tuple[int, int]]:
-        """Misspelled words in block `n`, the word being typed included."""
-        if self.check is None:
-            return []
-        spans = self.spans[n] if n < len(self.spans) else []
-        skip = [(a, b) for a, b, cls in spans if cls in NOT_PROSE]
-        return misspelled(text, self.check, skip)
-
-    def highlightBlock(self, text: str) -> None:  # noqa: N802 - Qt name
-        block_number = self.currentBlock().blockNumber()
-        spans = self.spans[block_number] if block_number < len(self.spans) else None
-        if spans is None and (self.check is None or not self.editor.plain_mode):
-            return
-        offsets = text_offsets(text)
-        if spans is not None:
-            self._highlight_calculation(text, spans, offsets)
-        # a wavy line under misspelled words, on top of their colour; not under the word
-        # still being typed
-        for start, end in self.misspelled(block_number, text):
-            if (block_number, start) == self.typing:
-                continue
-            start, end = offsets[start], offsets[end]
-            char_format = self.format(start)
-            char_format.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
-            char_format.setUnderlineColor(self.misspelled_color)
-            self.setFormat(start, end - start, char_format)
-
-    def _highlight_calculation(
-        self, text: str, spans: list[tuple[int, int, str]], offsets: range | list[int]
-    ) -> None:
-        for start, end, kind in spans:
-            char_format = self.formats.get(kind)
-            if char_format is not None and start < len(text):
-                left, right = offsets[start], offsets[min(end, len(text))]
-                self.setFormat(left, right - left, char_format)
-        # Use one format for each run of operators outside comments so ligatures
-        # like <= and -> work.
-        comments = [(start, end) for start, end, kind in spans if kind == "comment"]
-        for match in SYMBOL_RUN.finditer(text):
-            start, end = match.span()
-            if not any(left <= start and end <= right for left, right in comments):
-                left, right = offsets[start], offsets[end]
-                self.setFormat(left, right - left, self.formats["operator"])
-        for start, end, kind in spans:
-            if kind in INPUT_WARNINGS and start < len(text):
-                left, right = offsets[start], offsets[min(end, len(text))]
-                self.setFormat(left, right - left, self._warning_format)
-
-
-class ResultsArea(QWidget):
-    """Painted inside the editor's right margin so it scrolls with the text."""
-
-    copied = Signal(str)
-    resized = Signal(int)
-    reference_rejected = Signal(str)
-
-    def __init__(self, editor: SheetEdit):
-        super().__init__(editor)
-        self.editor = editor
-        self.setMouseTracking(True)
-        self.hover_block = -1
-        self._selection: QTextCursor | None = None
-        self._answer_before_scroll: int | None = None
-        self._drag_x: int | None = None
-        self._flash_timer = QTimer(self)
-        self._flash_timer.setSingleShot(True)
-        self._flash_timer.timeout.connect(self.update)
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(self.editor.results_width, 0)
-
-    def _block_at(self, y: int) -> int:
-        block = self.editor.firstVisibleBlock()
-        offset = self.editor.contentOffset()
-        while block.isValid():
-            geo = self.editor.blockBoundingGeometry(block).translated(offset)
-            if geo.top() <= y < geo.bottom():
-                return block.blockNumber()
-            if geo.top() > y:
-                break
-            block = block.next()
-        return -1
-
-    def _near_edge(self, x: int) -> bool:
-        return x < 6
-
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        x = int(event.position().x())
-        if self._drag_x is not None:
-            width = self.editor.results_width - (x - self._drag_x)
-            self.editor.set_results_width(width)
-            return
-        n = self._block_at(int(event.position().y()))
-        if self._near_edge(x):
-            self.setCursor(Qt.CursorShape.SplitHCursor)
-        elif self.editor.result_text(n):
-            self.setCursor(Qt.CursorShape.PointingHandCursor)
-        else:
-            self.unsetCursor()
-        if n != self.hover_block:
-            self.hover_block = n
-            self.refresh_tooltip()
-            self.update()
-
-    def refresh_tooltip(self) -> None:
-        n = self.hover_block
-        self.setToolTip(self.editor.result_text(n) or self.editor.result_warning(n))
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        self.hover_block = -1
-        self.update()
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        self._answer_before_scroll = None
-        position = event.position()
-        x = int(position.x())
-        left_button = event.button() == Qt.MouseButton.LeftButton
-        if left_button and self._near_edge(x):
-            self._drag_x = x
-            return
-        self.setFocus(Qt.FocusReason.MouseFocusReason)
-        if not left_button:
-            return
-        line = self._block_at(int(position.y()))
-        editor = self.editor
-        if not editor.result_text(line):
-            return
-        scrollbar = editor.verticalScrollBar()
-        previous_scroll = scrollbar.value()
-        self._select(editor.document().findBlockByNumber(line))
-        self.copy_selected(return_to_editor=True)
-        if scrollbar.value() != previous_scroll:
-            self._answer_before_scroll = line
-
-    def _selected_block(self) -> QTextBlock:
-        if self._selection is not None and self._selection.document() is self.editor.document():
-            return self._selection.block()
-        return self.editor.textCursor().block()
-
-    def _select(self, block: QTextBlock) -> None:
-        self._selection = QTextCursor(block)
-        self._flash_timer.stop()
-        self.update()
-
-    def copy_selected(self, *, return_to_editor: bool = False) -> None:
-        text = self.editor.result_text(self._selected_block().blockNumber())
-        if not text:
-            return
-        self.copied.emit(text)
-        if return_to_editor:
-            self.editor.focus_at_cursor()
-        else:
-            self._flash_timer.start(700)
-            self.update()
-
-    def insert_selected_reference(self) -> None:
-        ed = self.editor
-        line = self._selected_block().blockNumber()
-        if not ed.result_text(line):
-            self.reference_rejected.emit("select_answer_to_reference")
-        elif ed.isReadOnly():
-            self.reference_rejected.emit("reference_read_only")
-        elif ed.insert_reference(line):
-            ed.focus_at_cursor()
-        else:
-            self.reference_rejected.emit("reference_earlier_answer")
-
-    def step(self, forward: bool) -> None:
-        """Move to the next or previous answer with Vim's j or k."""
-        ed = self.editor
-        block = self._selected_block()
-        while True:
-            block = block.next() if forward else block.previous()
-            if not block.isValid():
-                return
-            if block.isVisible() and ed.result_text(block.blockNumber()):
-                break
-        self._select(block)
-        if not ed.viewport().rect().contains(ed.cursorRect(self._selection)):
-            ed.verticalScrollBar().setValue(block.firstLineNumber())
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
-        # Keys stop here. Passed on to the sheet, they would run as vim commands.
-        # panes.py reads vim mode's j, k and Enter before this.
-        event.accept()
-
-    def focusInEvent(self, event) -> None:  # noqa: N802
-        self._select(self._selected_block())
-
-    def focusOutEvent(self, event) -> None:  # noqa: N802
-        if event.reason() not in (
-            Qt.FocusReason.ActiveWindowFocusReason,
-            Qt.FocusReason.PopupFocusReason,
-            Qt.FocusReason.MenuBarFocusReason,
-        ):
-            self.clear_selection()
-        self.update()
-
-    def clear_selection(self) -> None:
-        self._selection = None
-        self._answer_before_scroll = None
-        self._flash_timer.stop()
-
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        x = int(event.position().x())
-        if event.button() != Qt.MouseButton.LeftButton or self._near_edge(x):
-            super().mouseDoubleClickEvent(event)
-            return
-        # The first click may have scrolled the editor cursor into view.
-        n = self._answer_before_scroll
-        self._answer_before_scroll = None
-        if n is None:
-            n = self._block_at(int(event.position().y()))
-        if self.editor.result_text(n):
-            self.setFocus(Qt.FocusReason.MouseFocusReason)
-            self._select(self.editor.document().findBlockByNumber(n))
-            self.insert_selected_reference()
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        self._finish_resize()
-
-    def hideEvent(self, event: QHideEvent) -> None:  # noqa: N802
-        self._finish_resize()
-        super().hideEvent(event)
-
-    def _finish_resize(self) -> None:
-        if self._drag_x is not None:
-            self._drag_x = None
-            self.resized.emit(self.editor.results_width)
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        ed = self.editor
-        theme = ed.theme
-        painter = QPainter(self)
-        painter.fillRect(event.rect(), QColor(theme.bg))
-        # The line between the sheet and its answers. A 1px strip inside the widget, not a
-        # line on its edge: with 1.25x-style scaling an edge line can fall between pixels
-        # and vanish, depending on the window size.
-        divider = QColor(theme.muted)
-        divider.setAlphaF(0.45)
-        painter.fillRect(QRect(0, 0, 1, self.height()), divider)
-        result = ed.result
-        if result is None:
-            return
-        font = QFont(ed.font())
-        bold = QFont(font)
-        bold.setWeight(QFont.Weight.DemiBold)
-        fm = QFontMetrics(font)
-        block = ed.firstVisibleBlock()
-        offset = ed.contentOffset()
-        focused = self.hasFocus()
-        current = self._selected_block().blockNumber() if focused else ed.textCursor().blockNumber()
-        flashing = focused and self._flash_timer.isActive()
-        pad = 12
-        height = fm.height()
-        while block.isValid():
-            geo = ed.blockBoundingGeometry(block).translated(offset)
-            if geo.top() > event.rect().bottom():
-                break
-            n = block.blockNumber()
-            top = int(geo.top())
-            if focused and n == current and block.isVisible():
-                painter.fillRect(QRect(1, top, self.width(), height), QColor(theme.selection))
-            if n < len(result.lines) and block.isVisible():
-                line = result.lines[n]
-                if line.text:
-                    rect = QRect(pad, top, self.width() - 2 * pad, height)
-                    color = theme.result_hover if n in (self.hover_block, current) else theme.result
-                    if n == current and flashing:
-                        color = theme.accent
-                    painter.setPen(QColor(color))
-                    painter.setFont(bold if line.is_total else font)
-                    shown = line.short or line.text  # $386.8M; hover and copy give it in full
-                    text = fm.elidedText(shown, Qt.TextElideMode.ElideLeft, rect.width())
-                    painter.drawText(
-                        rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, text
-                    )
-                    if line.is_total:
-                        # a strip, not a line, for the same reason as the divider
-                        painter.fillRect(
-                            QRect(pad, top, self.width() - 2 * pad, 1), QColor(theme.border)
-                        )
-                elif line.diagnostic is not None:
-                    size = max(12, height - 5)
-                    marker = QRect(
-                        self.width() - pad - size, top + (height - size) // 2, size, size
-                    )
-                    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-                    painter.setPen(QColor(theme.invalid_number))
-                    painter.setFont(bold)
-                    painter.drawEllipse(marker)
-                    painter.drawText(marker, Qt.AlignmentFlag.AlignCenter, "!")
-                    painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-            block = block.next()
-
-
-class LineNumbers(QWidget):
-    """Line numbers on the left, so "line12" is easy to find."""
-
-    def __init__(self, editor: SheetEdit):
-        super().__init__(editor)
-        self.editor = editor
-
-    def width_needed(self) -> int:
-        digits = max(2, len(str(self.editor.blockCount())))
-        return self.editor.fontMetrics().horizontalAdvance("9") * digits + 18
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        # a click selects the whole line, like in code editors
-        n = self.editor.results._block_at(int(event.position().y()))
-        if n < 0:
-            return
-        block = self.editor.document().findBlockByNumber(n)
-        cur = QTextCursor(block)
-        cur.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
-        self.editor.setTextCursor(cur)
-        self.editor.setFocus()
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        ed = self.editor
-        theme = ed.theme
-        painter = QPainter(self)
-        painter.fillRect(event.rect(), QColor(theme.bg))
-        font = QFont(ed.font())
-        font.setPointSizeF(font.pointSizeF() * 0.85)
-        painter.setFont(font)
-        fm = QFontMetrics(ed.font())
-        current = ed.textCursor().blockNumber()
-        block = ed.firstVisibleBlock()
-        offset = ed.contentOffset()
-        while block.isValid():
-            geo = ed.blockBoundingGeometry(block).translated(offset)
-            if geo.top() > event.rect().bottom():
-                break
-            if block.isVisible() and geo.bottom() >= event.rect().top():
-                n = block.blockNumber()
-                painter.setPen(QColor(theme.text if n == current else theme.comment))
-                rect = QRect(0, int(geo.top()), self.width() - 8, fm.height())
-                painter.drawText(
-                    rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(n + 1)
-                )
-            block = block.next()
-
-
-class SheetScrollBar(QScrollBar):
-    """A thin bar that shows while scrolling or under the mouse, then fades out.
-
-    Find matches show as marks on it, so you can see where they are in the sheet.
-    """
-
-    HIDE_AFTER_MS = 1000
-
-    def __init__(self, editor: SheetEdit):
-        super().__init__(Qt.Orientation.Vertical, editor)
-        self.setObjectName("sheetScroll")
-        self.editor = editor
-        self._hover = False
-        self._pressed = False
-        self.opacity = 0.0
-        self._fade = QVariantAnimation(self)
-        self._fade.setDuration(180)
-        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._fade.valueChanged.connect(self._set_opacity)
-        self._hide_timer = QTimer(self)
-        self._hide_timer.setSingleShot(True)
-        self._hide_timer.setInterval(self.HIDE_AFTER_MS)
-        self._hide_timer.timeout.connect(lambda: self._fade_to(0.0))
-        self.valueChanged.connect(lambda _v: self.reveal())
-
-    def _set_opacity(self, value: float) -> None:
-        self.opacity = float(value)
-        self.update()
-
-    def _fade_to(self, target: float) -> None:
-        if self._hover or self._pressed:
-            return
-        self._fade.stop()
-        self._fade.setStartValue(self.opacity)
-        self._fade.setEndValue(target)
-        self._fade.start()
-
-    def reveal(self) -> None:
-        self._fade.stop()
-        self._set_opacity(1.0)
-        self._hide_timer.start()
-
-    def enterEvent(self, event) -> None:  # noqa: N802
-        self._hover = True
-        self.reveal()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        self._hover = False
-        self._hide_timer.start()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:  # noqa: N802
-        self._pressed = True
-        super().mousePressEvent(event)
-
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        self._pressed = False
-        self._hide_timer.start()
-        super().mouseReleaseEvent(event)
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        theme = self.editor.theme
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        # find matches, always shown while there are any
-        doc = self.editor.document()
-        lines = max(1, doc.lastBlock().firstLineNumber() + doc.lastBlock().lineCount())
-        color = QColor(theme.accent)
-        color.setAlpha(200)
-        for match in self.editor.find_matches():
-            y = round(match.block().firstLineNumber() / lines * self.height())
-            painter.fillRect(QRect(2, min(y, self.height() - 3), self.width() - 4, 3), color)
-        if self.maximum() <= self.minimum() or self.opacity <= 0:
-            return
-        opt = QStyleOptionSlider()
-        self.initStyleOption(opt)
-        handle = self.style().subControlRect(
-            QStyle.ComplexControl.CC_ScrollBar, opt, QStyle.SubControl.SC_ScrollBarSlider, self
-        )
-        width = 8 if self._hover or self._pressed else 5
-        rect = QRectF(self.width() - width - 2, handle.top() + 2, width, handle.height() - 4)
-        color = QColor(theme.muted)
-        color.setAlphaF(self.opacity * (0.9 if self._hover or self._pressed else 0.5))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        painter.drawRoundedRect(rect, width / 2, width / 2)
-
-
-class CompletionDelegate(QStyledItemDelegate):
-    """A completion row: the word, with the typed part in bold accent, and its kind as a pill."""
-
-    BADGE_PAD = 7  # space between a kind's name and the edge of its pill
-
-    def __init__(self, editor: SheetEdit):
-        super().__init__(editor)
-        self.editor = editor
-
-    def _fonts(self) -> tuple[QFont, QFont, QFont]:
-        font = QFont(self.editor.font())
-        typed = QFont(font)
-        typed.setWeight(QFont.Weight.DemiBold)
-        small = QFont(font)
-        small.setPointSizeF(font.pointSizeF() * 0.78)
-        return font, typed, small
-
-    def kind_colour(self, kind: str | None) -> str:
-        """The colour the word has in a sheet, so the list and the text agree."""
-        theme = self.editor.theme
-        colours = {
-            "variable": theme.variable,
-            "function": theme.keyword,
-            "currency": theme.unit,
-            "unit": theme.unit,
-            "keyword": theme.keyword,
-        }
-        return colours.get(kind or "", theme.muted)
-
-    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:  # noqa: N802
-        font, typed, small = self._fonts()
-        word = QFontMetrics(typed).horizontalAdvance(index.data() or "")
-        label = QFontMetrics(small).horizontalAdvance(self.editor.kind_label(index.data(KIND_ROLE)))
-        return QSize(word + label + 2 * self.BADGE_PAD + 48, QFontMetrics(font).height() + 10)
-
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
-        theme = self.editor.theme
-        font, bold, small = self._fonts()
-        rect = option.rect.adjusted(4, 1, -4, -1)
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if option.state & QStyle.StateFlag.State_Selected:
-            # as in the sidebar: the selection colour with a thin accent outline
-            ring = QColor(theme.accent)
-            ring.setAlpha(70)
-            painter.setPen(QPen(ring, 1))
-            painter.setBrush(QColor(theme.selection))
-            painter.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
-        text_rect = rect.adjusted(9, 0, -6, 0)
-        kind = index.data(KIND_ROLE)
-        label = self.editor.kind_label(kind)
-        small_fm = QFontMetrics(small)
-        badge_width = small_fm.horizontalAdvance(label) + 2 * self.BADGE_PAD if label else 0
-
-        # the word gets what the pill leaves, and is cut short with … if that isn't enough
-        word_rect = text_rect.adjusted(0, 0, -(badge_width + 10 if label else 0), 0)
-        word = index.data() or ""
-        typed = len(self.editor.completion_prefix())
-        align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
-        head = QFontMetrics(bold).elidedText(
-            word[:typed], Qt.TextElideMode.ElideRight, max(0, word_rect.width())
-        )
-        painter.setFont(bold)
-        painter.setPen(QColor(theme.accent))
-        painter.drawText(word_rect, align, head)
-        rest = word_rect.adjusted(QFontMetrics(bold).horizontalAdvance(head), 0, 0, 0)
-        if head == word[:typed] and rest.width() > 0:
-            tail = QFontMetrics(font).elidedText(
-                word[typed:], Qt.TextElideMode.ElideRight, rest.width()
-            )
-            painter.setFont(font)
-            painter.setPen(QColor(theme.text))
-            painter.drawText(rest, align, tail)
-
-        if label:
-            colour = QColor(self.kind_colour(kind))
-            width = badge_width
-            height = small_fm.height() + 2
-            badge = QRectF(
-                text_rect.right() - width, text_rect.center().y() - height / 2 + 0.5, width, height
-            )
-            fill = QColor(colour)
-            fill.setAlpha(36)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(fill)
-            painter.drawRoundedRect(badge, height / 2, height / 2)
-            painter.setFont(small)
-            painter.setPen(colour)
-            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, label)
-        painter.restore()
-
-
 class SheetEdit(QPlainTextEdit):
-    evaluated = Signal(object)  # SheetResult
+    evaluated = Signal(object)
     copied = Signal(str)
     results_resized = Signal(int)
-    vim_mode_changed = Signal(str)  # what the status bar shows: "" or "-- INSERT --"
-    vim_pending_changed = Signal(str)  # keys typed so far, like "2d"
-    vim_search = Signal(bool)  # / (True, forward) or ? (False)
+    vim_mode_changed = Signal(str)
+    vim_pending_changed = Signal(str)
+    vim_search = Signal(bool)
     vim_command = Signal()
-    vim_sheet_history = Signal(bool)  # Ctrl+I (forward) or Ctrl+O (back)
+    vim_sheet_history = Signal(bool)
     vim_tab = Signal(bool, object)
-    vim_window = Signal(str)  # the key after Ctrl+W, like "h"
+    vim_window = Signal(str)
     vim_indent = Signal(bool)
 
-    def __init__(self, theme: Theme, parent: QWidget | None = None, *, plain_mode: bool = False):
+    def __init__(
+        self,
+        theme: Theme,
+        parent: QWidget | None = None,
+        *,
+        plain_mode: bool = False,
+        completion: CompletionService | None = None,
+    ):
         super().__init__(parent)
         self.theme = theme
         self.plain_mode = plain_mode
@@ -741,13 +157,11 @@ class SheetEdit(QPlainTextEdit):
         self.results_width = 260
         self.show_line_numbers = True
         self._last_text: str | None = None
-        self.vim = None  # side-vim's VimMode, made the first time vim mode is turned on
+        self.vim = None
         self._vim_pending = ""
         self._vim_insert_start: QTextCursor | None = None
         self._vim_last_cursor: QTextCursor | None = None
         self._cursor_hint: tuple[int, str] | None = None
-        # Vim's K acts when the key comes up. Until then these keep the tooltip that was
-        # showing when K went down, and K's key code with it while K is down.
         self._tooltip_before_k: str | None = None
         self._k_down: tuple[int, str] | None = None
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
@@ -757,7 +171,6 @@ class SheetEdit(QPlainTextEdit):
         self.highlighter = Highlighter(self, theme)
         self.highlighter.setDocument(self.document())
         self.kind_labels: dict[str, str] = {}
-        # what Ctrl+T and Ctrl+L type, in the interface language
         self.words = {"total": "total", "prev": "prev", "line": "line"}
         self._needle = ""
         self._matches: list[QTextCursor] = []
@@ -789,18 +202,10 @@ class SheetEdit(QPlainTextEdit):
         popup.setUniformItemSizes(True)
         popup.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         popup.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        kinds = {w: "keyword" for w in {k for k in KEYWORDS if len(k) > 2} | set(AGGREGATES)}
-        kinds |= {w: "keyword" for w in UK.WORDS}
-        kinds |= dict.fromkeys(MONTHS, "keyword")
-        kinds |= dict.fromkeys(U.all_words(), "unit")
-        kinds |= dict.fromkeys(KNOWN_CODES, "currency")
-        kinds |= dict.fromkeys(set(FUNCTIONS) | ROUNDERS | set(UK.FUNCTIONS), "function")
-        self._static_words = kinds
+        self.completion = completion if completion is not None else CompletionService()
         self._variables: list[str] = []
         self.spell: SpellChecker | None = None
-        # the Edit menu's actions, so the right-click menu has the same text, icons and keys
         self.menu_actions: dict[str, QAction] = {}
-        # the spell check items in the right-click menu, in the interface language
         self.spell_texts = {
             "add": "Add to Dictionary",
             "ignore": "Ignore",
@@ -810,7 +215,6 @@ class SheetEdit(QPlainTextEdit):
         self.apply_theme(theme)
 
     def new_document(self, text: str, parent: QObject) -> QTextDocument:
-        """A document for one sheet; it keeps that sheet's undo history."""
         doc = QTextDocument(parent)
         doc.setDocumentLayout(QPlainTextDocumentLayout(doc))
         doc.setDefaultFont(self.font())
@@ -829,13 +233,13 @@ class SheetEdit(QPlainTextEdit):
         if doc is self.document():
             return
         self.dismiss_cursor_hint()
-        doc.setDefaultFont(self.font())  # the zoom may have changed while it was away
+        doc.setDefaultFont(self.font())
         self.highlighter.spans = []
         self.highlighter.typing = NO_WORD
         self._last_text = None
         self.results.clear_selection()
         self.setDocument(doc)
-        self._set_tab_width()  # a new document starts with Qt's 80px tabs
+        self._set_tab_width()
         self.highlighter.setDocument(doc)
         self._update_margins()
         self._refresh_matches()
@@ -851,11 +255,9 @@ class SheetEdit(QPlainTextEdit):
 
     @property
     def vocabulary(self) -> list[str]:
-        """Words Calculon itself understands: units, currencies, keywords, functions."""
-        return list(self._static_words)
+        return list(self.completion.vocabulary)
 
     def set_spell_checker(self, checker: SpellChecker | None) -> None:
-        """Underline misspelled words with `checker`; None turns spell check off."""
         self.spell = checker
         self._refresh_spelling()
 
@@ -873,7 +275,6 @@ class SheetEdit(QPlainTextEdit):
             self.blockSignals(False)
 
     def set_vim(self, on: bool) -> None:
-        """Turn vim mode on or off."""
         if self.vim is None and not on:
             return
         if self.vim is None:
@@ -899,10 +300,9 @@ class SheetEdit(QPlainTextEdit):
                 self._clear_vim_insert_start()
                 if self.results.hasFocus():
                     self.setFocus()
-        # set_enabled(False) leaves vim's mode as it was, so the label goes here
         self.vim_mode_changed.emit(vim.label(self.vim.mode) if on else "")
 
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         event_type = event.type()
         if watched is self.results and event_type == QEvent.Type.ToolTip and self.results.toolTip():
             self._cursor_hint = None
@@ -912,7 +312,6 @@ class SheetEdit(QPlainTextEdit):
             if event_type == QEvent.Type.KeyRelease and self._k_down is not None:
                 k_key, tooltip = self._k_down
                 if event.key() == k_key and not event.isAutoRepeat():
-                    # On macOS, Qt hides tooltips on key release before this handler runs.
                     self._clear_pending_hint_key()
                     self._toggle_cursor_hint(tooltip)
                     self._update_typing()
@@ -922,7 +321,6 @@ class SheetEdit(QPlainTextEdit):
                 and event.text() != "K"
                 and not Qt.Key.Key_Shift <= event.key() <= Qt.Key.Key_ScrollLock
             ):
-                # Shortcuts can consume KeyPress after ShortcutOverride.
                 self._clear_pending_hint_key()
         if (
             event_type in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
@@ -983,7 +381,6 @@ class SheetEdit(QPlainTextEdit):
                 shown = visible_tooltip() if before is None else before
                 self._k_down = event.key(), shown
             else:
-                # On macOS, Qt hides the tooltip before the KeyPress gets here
                 self._tooltip_before_k = visible_tooltip()
         return pressed
 
@@ -1004,8 +401,6 @@ class SheetEdit(QPlainTextEdit):
     def _track_vim_insert_start(self) -> None:
         cursor = self.textCursor()
         last = self._vim_last_cursor
-        # A text edit moves both the editor's cursor and the saved copy. Navigation moves
-        # only the editor's cursor.
         if (
             last is None
             or cursor.document() != last.document()
@@ -1021,7 +416,6 @@ class SheetEdit(QPlainTextEdit):
         self._vim_pending = text
 
     def dismiss_cursor_hint(self) -> None:
-        """Hide the hint opened by Vim's K."""
         if self._cursor_hint is not None and QToolTip.text() == self._cursor_hint[1]:
             QToolTip.hideText()
         self._cursor_hint = None
@@ -1031,8 +425,6 @@ class SheetEdit(QPlainTextEdit):
         self._tooltip_before_k = None
 
     def _toggle_cursor_hint(self, visible_text: str) -> None:
-        """Show or hide the hint at the cursor. visible_text is the tooltip that was
-        showing when K went down."""
         cursor = self.textCursor()
         pos = self.cursorRect().center()
         if self._cursor_hint is not None and visible_text == self._cursor_hint[1]:
@@ -1053,7 +445,6 @@ class SheetEdit(QPlainTextEdit):
         return self.vim is not None and self.vim.enabled
 
     def vim_insert(self) -> bool:
-        """True when vim mode is off or in Insert mode: keys type text as usual."""
         if not self.vim_on():
             return True
         from side_vim import Mode
@@ -1061,40 +452,34 @@ class SheetEdit(QPlainTextEdit):
         return self.vim.mode is Mode.INSERT
 
     def vim_reset(self) -> None:
-        """Another sheet is open: start it in Normal mode, like opening a file in vim."""
         if self.vim_on():
             self._clear_pending_hint_key()
             self.vim.set_enabled(True)
 
     def vim_accept_search(self, text: str, forward: bool) -> None:
-        """Enter in the find bar: back to Normal mode, then jump like vim's / or ?."""
         if self.vim_on():
             self.vim.normal()
             self.vim.set_search(text, forward)
 
     def _vim_escape(self) -> bool:
-        """Esc closes the autocomplete list before vim sees it."""
         popup = self._completer.popup()
         if popup.isVisible():
             popup.hide()
             return True
         return False
 
-    def setReadOnly(self, read_only: bool) -> None:  # noqa: N802
-        # the help sheet and the trash are read-only: nothing there to fix
+    def setReadOnly(self, read_only: bool) -> None:
         changed = read_only != self.isReadOnly()
         super().setReadOnly(read_only)
         if changed:
             self._refresh_spelling()
 
     def _typing_word(self) -> tuple[int, int]:
-        """(block, start) of the word being typed, the one the cursor touches. NO_WORD
-        if there's none, or vim mode is outside Insert mode."""
         if not self.vim_insert():
             return NO_WORD
         cur = self.textCursor()
-        at = cur.positionInBlock()
-        for start, end, _word in words(cur.block().text()):
+        text, at = block_text_and_index(cur)
+        for start, end, _word in words(text):
             if start <= at <= end:
                 return cur.blockNumber(), start
         return NO_WORD
@@ -1155,7 +540,7 @@ class SheetEdit(QPlainTextEdit):
         self.setViewportMargins(left, 0, right, 0)
         self._place_results()
 
-    def setFont(self, font: QFont) -> None:  # noqa: N802
+    def setFont(self, font: QFont) -> None:
         super().setFont(font)
         self.document().setDefaultFont(font)
         self._set_tab_width()
@@ -1169,7 +554,6 @@ class SheetEdit(QPlainTextEdit):
     def _schedule(self) -> None:
         if self.plain_mode:
             return
-        # long sheets: wait for a pause in typing so keystrokes never lag
         blocks = self.document().blockCount()
         self._timer.setInterval(0 if blocks < 150 else min(250, blocks // 2))
         self._timer.start()
@@ -1233,7 +617,7 @@ class SheetEdit(QPlainTextEdit):
             out.append(f"{line.ljust(width)}  = {res}" if res else line)
         return "\n".join(out)
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._place_results()
 
@@ -1256,7 +640,6 @@ class SheetEdit(QPlainTextEdit):
             self.gutter.update(0, rect.y(), self.gutter.width(), rect.height())
 
     def _update_typing(self) -> None:
-        """Leaving a word, or Insert mode, shows whether the word is misspelled."""
         if self.highlighter.check is None:
             return
         old, new = self.highlighter.typing, self._typing_word()
@@ -1352,7 +735,6 @@ class SheetEdit(QPlainTextEdit):
         edit.endEditBlock()
 
     def set_find(self, needle: str) -> None:
-        """Highlight every place `needle` appears (any case); empty clears it."""
         self._needle = needle
         self._refresh_matches()
 
@@ -1372,7 +754,6 @@ class SheetEdit(QPlainTextEdit):
         return self._matches
 
     def match_count(self) -> tuple[int, int]:
-        """(number of the selected match, from 1, or 0; how many there are)."""
         cur = self.textCursor()
         for n, m in enumerate(self._matches, 1):
             if (m.selectionStart(), m.selectionEnd()) == (cur.selectionStart(), cur.selectionEnd()):
@@ -1380,7 +761,6 @@ class SheetEdit(QPlainTextEdit):
         return 0, len(self._matches)
 
     def find_next(self, backward: bool = False, start: int | None = None) -> None:
-        """Select the next match after the cursor (or `start`), going round at the end."""
         if not self._matches:
             return
         cur = self.textCursor()
@@ -1402,9 +782,8 @@ class SheetEdit(QPlainTextEdit):
         return self._completer.completionPrefix()
 
     def _word_before_cursor(self) -> str:
-        cur = self.textCursor()
-        text = cur.block().text()[: cur.positionInBlock()]
-        m = WORD_RE.search(text)
+        text, at = block_text_and_index(self.textCursor())
+        m = WORD_RE.search(text, 0, at)
         return m.group() if m else ""
 
     def _insert_completion(self, completion: str) -> None:
@@ -1417,14 +796,13 @@ class SheetEdit(QPlainTextEdit):
         self.setTextCursor(cur)
 
     def insert_word(self, word: str) -> None:
-        """Type `word` at the cursor, with a space before it if it needs one."""
         if self.isReadOnly():
             return
         cur = self.textCursor()
         cur.beginEditBlock()
         cur.removeSelectedText()
-        text = cur.block().text()
-        before, after = text[: cur.positionInBlock()], text[cur.positionInBlock() :]
+        text, at = block_text_and_index(cur)
+        before, after = text[:at], text[at:]
         if before and not before[-1].isspace() and before[-1] != "(":
             word = " " + word
         if after and (after[0].isalnum() or after[0] == "_"):
@@ -1437,12 +815,12 @@ class SheetEdit(QPlainTextEdit):
         self.insert_word(self.words["total"])
 
     def insert_line_reference(self) -> None:
-        """A reference to the answer above, or to line N if N was just typed."""
         if self.isReadOnly():
             return
         cur = self.textCursor()
         if not cur.hasSelection():
-            m = LINE_NUMBER_RE.search(cur.block().text()[: cur.positionInBlock()])
+            text, at = block_text_and_index(cur)
+            m = LINE_NUMBER_RE.search(text, 0, at)
             if m:
                 cur.movePosition(
                     QTextCursor.MoveOperation.Left, QTextCursor.MoveMode.KeepAnchor, len(m.group())
@@ -1453,14 +831,12 @@ class SheetEdit(QPlainTextEdit):
         self.insert_word(self.words["prev"])
 
     def insert_reference(self, block_number: int) -> bool:
-        """Put a reference to an earlier line's answer at the cursor; False if it can't."""
         if self.isReadOnly() or not 0 <= block_number < self.textCursor().blockNumber():
             return False
         self.insert_word(f"{self.words['line']}{block_number + 1}")
         return True
 
     def hint_at(self, pos: QPoint) -> str:
-        """Return the warning or variable value under a viewport position."""
         if self.result is None:
             return ""
         cur = self.cursorForPosition(pos)
@@ -1478,40 +854,36 @@ class SheetEdit(QPlainTextEdit):
         offsets = text_offsets(block.text())
         for start, end, text in hints + line.hints:
             if end >= len(offsets):
-                continue  # recalculation may still be scheduled after an edit
-            start, end = offsets[start], offsets[end]
-            if not start <= at <= end:
+                continue
+            left, right = offsets[start], offsets[end]
+            if not left <= at <= right:
                 continue
             first = QTextCursor(block)
-            first.setPosition(block.position() + start)
+            first.setPosition(block.position() + left)
             last = QTextCursor(block)
-            last.setPosition(block.position() + end)
+            last.setPosition(block.position() + right)
             a, b = self.cursorRect(first), self.cursorRect(last)
-            if a.top() != b.top():  # wrapped onto two rows: close enough
+            if a.top() != b.top():
                 return text
             if a.left() <= pos.x() <= b.right() and a.top() <= pos.y() <= a.bottom():
                 return text
         return ""
 
     def misspelled_at(self, pos: QPoint) -> QTextCursor | None:
-        """The misspelled word under `pos` (viewport coordinates), selected, or None."""
         return self.misspelled_word(self.cursorForPosition(pos))
 
     def misspelled_word(self, cur: QTextCursor) -> QTextCursor | None:
-        """The misspelled word `cur` is in or touches, selected, or None."""
         if self.highlighter.check is None:
             return None
-        block, at = cur.block(), cur.positionInBlock()
-        for start, end in self.highlighter.misspelled(block.blockNumber(), block.text()):
-            if start <= at <= end:
-                word = QTextCursor(block)
-                word.setPosition(block.position() + start)
-                word.setPosition(block.position() + end, QTextCursor.MoveMode.KeepAnchor)
+        for start, end in self.highlighter.misspelled_ranges(cur.block()):
+            if start <= cur.position() <= end:
+                word = QTextCursor(cur)
+                word.setPosition(start)
+                word.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
                 return word
         return None
 
     def spelling_actions(self, word: QTextCursor, parent: QObject) -> list[QAction]:
-        """Suggestions for the misspelled `word`, then Add to Dictionary and Ignore."""
         spell = self.spell
         if spell is None:
             return []
@@ -1535,26 +907,21 @@ class SheetEdit(QPlainTextEdit):
         return [*actions, add, ignore]
 
     def add_spelling(self, menu: QMenu, word: QTextCursor) -> list[QAction]:
-        """Put the suggestions for `word`, then Add to Dictionary and Ignore, into
-        `menu`. Returns the suggestions."""
         actions = self.spelling_actions(word, menu)
         menu.addActions(actions[:-2])
         menu.addSeparator()
         menu.addActions(actions[-2:])
-        return [act for act in actions[:-2] if act.isEnabled()]  # not "No suggestions"
+        return [act for act in actions[:-2] if act.isEnabled()]
 
     def misspelled_starts(self) -> list[int]:
-        """Where each misspelled word starts, as positions in the sheet, in order."""
         starts = []
         block = self.document().firstBlock()
         while block.isValid():
-            found = self.highlighter.misspelled(block.blockNumber(), block.text())
-            starts += [block.position() + start for start, _ in found]
+            starts.extend(start for start, _ in self.highlighter.misspelled_ranges(block))
             block = block.next()
         return starts
 
     def _vim_spell(self, command: str, count: int | None) -> None:
-        """vim's spelling commands, on the misspelled words spell check underlines."""
         if command in ("]s", "[s"):
             self._jump_misspelled(command == "]s", count or 1)
             return
@@ -1567,7 +934,6 @@ class SheetEdit(QPlainTextEdit):
             self._accept_word(word.selectedText(), keep=command == "zg")
 
     def _jump_misspelled(self, forward: bool, count: int) -> None:
-        """]s and [s: on to the next or previous misspelled word, round past the end."""
         starts = self.misspelled_starts()
         if not starts:
             return
@@ -1576,14 +942,12 @@ class SheetEdit(QPlainTextEdit):
             if forward:
                 at = starts[bisect_right(starts, at) % len(starts)]
             else:
-                at = starts[bisect_left(starts, at) - 1]  # -1 is the last one
+                at = starts[bisect_left(starts, at) - 1]
         cur = self.textCursor()
         cur.setPosition(at)
         self.setTextCursor(cur)
 
     def _suggest(self, word: QTextCursor, count: int | None) -> None:
-        """z= shows the suggestions; 1 to 9 picks one. 2z= takes the second straight
-        away, as in vim."""
         menu = NumberedMenu(self)
         suggestions = self.add_spelling(menu, word)
         if count is not None:
@@ -1605,10 +969,9 @@ class SheetEdit(QPlainTextEdit):
             self.spell.add(text)
         else:
             self.spell.ignore(text)
-        self._refresh_spelling()  # the same word may be underlined elsewhere
+        self._refresh_spelling()
 
     def _menu_state(self) -> dict[str, bool]:
-        """Which right-click items can do something right now."""
         doc, cur, writable = self.document(), self.textCursor(), not self.isReadOnly()
         return {
             "undo": writable and doc.isUndoAvailable(),
@@ -1621,11 +984,6 @@ class SheetEdit(QPlainTextEdit):
         }
 
     def context_menu(self, pos: QPoint) -> QMenu:
-        """The right-click menu for `pos` (viewport coordinates).
-
-        Spelling suggestions come first when `pos` is on a misspelled word. The rest
-        copies the Edit menu's items, so it has the same text, icons and keys.
-        """
         menu = QMenu(self)
         word = self.misspelled_at(pos)
         if word is not None:
@@ -1643,7 +1001,6 @@ class SheetEdit(QPlainTextEdit):
             if sources and not menu.isEmpty():
                 menu.addSeparator()
             for key, source in sources:
-                # the text after a tab shows as the shortcut, without claiming the key
                 shortcut = source.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
                 text = f"{source.text()}\t{shortcut}" if shortcut else source.text()
                 act = menu.addAction(source.icon(), text)
@@ -1651,27 +1008,24 @@ class SheetEdit(QPlainTextEdit):
                 act.triggered.connect(lambda _=False, a=source: a.trigger())
         return menu
 
-    def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         if event.reason() == QContextMenuEvent.Reason.Keyboard:
             pos = self.cursorRect().center()
             where = self.viewport().mapToGlobal(pos)
         else:
             pos, where = event.pos(), event.globalPos()
-            # like most editors: a click outside the selection moves the cursor there, so
-            # Comment Line and Copy Line Result act on the line you clicked
             cur, at = self.textCursor(), self.cursorForPosition(pos).position()
             if not (cur.hasSelection() and cur.selectionStart() <= at <= cur.selectionEnd()):
                 self.setTextCursor(self.cursorForPosition(pos))
         self.show_menu(self.context_menu(pos), where)
 
     def show_menu(self, menu: QMenu, where: QPoint) -> None:
-        """Open `menu` at `where` (screen coordinates) and wait for a pick."""
         screen = QGuiApplication.screenAt(where) or self.screen()
         icons.show_in_menu(menu)
         menu.exec(fit_menu(where, menu.sizeHint(), screen.availableGeometry()))
         menu.deleteLater()
 
-    def viewportEvent(self, event: QEvent) -> bool:  # noqa: N802
+    def viewportEvent(self, event: QEvent) -> bool:
         if event.type() == QEvent.Type.ToolTip:
             self._cursor_hint = None
             text = self.hint_at(event.pos())
@@ -1697,8 +1051,6 @@ class SheetEdit(QPlainTextEdit):
             cursor.setPosition(start, QTextCursor.MoveMode.KeepAnchor)
             start = position - vim.previous_word_width(cursor.selectedText())
             cursor.setPosition(position)
-        # The first press stops where Insert mode started. The next press deletes the older
-        # text too, as Vim does with 'backspace=start'.
         if self._vim_insert_start is not None:
             insert_start = self._vim_insert_start.position()
             if start < insert_start < position:
@@ -1708,10 +1060,6 @@ class SheetEdit(QPlainTextEdit):
         self.setTextCursor(cursor)
 
     def delete_to_line_edge(self, forward: bool) -> None:
-        """Delete from the cursor to the start (or end) of the line, as one undo step.
-
-        At the very start of a line it joins the line above, like Backspace.
-        """
         if self.isReadOnly():
             return
         cur = self.textCursor()
@@ -1731,7 +1079,7 @@ class SheetEdit(QPlainTextEdit):
         cur.removeSelectedText()
         self.setTextCursor(cur)
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         line_edge = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
         if event.modifiers() == line_edge and event.key() in (
             Qt.Key.Key_Backspace,
@@ -1739,7 +1087,7 @@ class SheetEdit(QPlainTextEdit):
         ):
             self._completer.popup().hide()
             if not self.vim_insert():
-                return  # a typing key: it changes text only in Insert mode, like Qt's own
+                return
             self.delete_to_line_edge(forward=event.key() == Qt.Key.Key_Delete)
             return
         popup = self._completer.popup()
@@ -1762,7 +1110,7 @@ class SheetEdit(QPlainTextEdit):
         super().keyPressEvent(event)
         self._complete_after_input(event.text())
 
-    def inputMethodEvent(self, event: QInputMethodEvent) -> None:  # noqa: N802
+    def inputMethodEvent(self, event: QInputMethodEvent) -> None:
         super().inputMethodEvent(event)
         if text := event.commitString():
             self._complete_after_input(text)
@@ -1778,16 +1126,10 @@ class SheetEdit(QPlainTextEdit):
         if len(prefix) < 2:
             popup.hide()
             return
-        low = prefix.lower()
-        kinds = self._static_words | dict.fromkeys(self._variables, "variable")
-        words = sorted(
-            (w for w in kinds if w.lower().startswith(low) and w.lower() != low),
-            key=lambda w: (KIND_ORDER.index(kinds[w]), len(w), w.lower()),
-        )
         self._words.clear()
-        for w in words[:200]:
-            item = QStandardItem(w)
-            item.setData(kinds[w], KIND_ROLE)
+        for word, kind in self.completion.suggestions(prefix, self._variables):
+            item = QStandardItem(word)
+            item.setData(kind, KIND_ROLE)
             self._words.appendRow(item)
         self._completer.setCompletionPrefix(prefix)
         if self._completer.completionCount() == 0:

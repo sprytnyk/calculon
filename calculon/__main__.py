@@ -1,23 +1,18 @@
-"""Start Calculon."""
-
 import sys
 from pathlib import Path
 
 if __package__ in (None, ""):
-    # run as a plain script (PyInstaller does this): make the package importable
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from calculon import __version__
 
 
 def say(text: str) -> None:
-    # windowed Windows builds have no stdout; the exit code still tells the story
     if sys.stdout is not None:
         print(text)
 
 
 def self_test() -> int:
-    """Check a build has everything it needs: unit data, time zones, help, rates."""
     from contextlib import closing
     from datetime import datetime
 
@@ -61,16 +56,13 @@ def self_test() -> int:
             bad.append(n)
     if bad:
         failed.append(f"icons: {', '.join(bad)}")
-    # spell check uses the system's spell checker, so a missing one is news, not a failure
     spell = probe()
     if spell.available:
         sources = spell.selected()
-        # en_US for a Hunspell file, en-US for a Windows language
         found = ", ".join(f"{lang} ({Path(src).name})" for lang, src in sources.items())
         say(f"spell check: {found}")
         if spell.english:
             say(f"English spelling options: {', '.join(spell.english)}")
-        # a build carries its own libraries; make sure the system's spell checker still works
         samples = {"en": ("hotel", "hotell"), "uk": ("оренда", "оредна")}
         with closing(SpellChecker.load(sources)) as checker:
             for lang in checker.languages:

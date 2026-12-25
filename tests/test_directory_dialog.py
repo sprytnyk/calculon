@@ -1,28 +1,10 @@
-"""Directory-dialog colours as painted."""
-
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QLabel
 
 from calculon.ui import theme as themes
 from calculon.ui.directory_dialog import DirectoryDialog
 from calculon.ui.theme import GLACIER_DARK
-
-
-def assert_error_colour(label: QLabel, colour: str) -> None:
-    image = label.grab().toImage()
-    # Exclude the border: it has the same colour but does not prove the text does.
-    inset = round(2 * image.devicePixelRatio())
-    expected = QColor(colour)
-    assert any(
-        image.pixelColor(x, y) == expected
-        for y in range(inset, image.height() - inset)
-        for x in range(inset, image.width() - inset)
-    ), (
-        f"error text was not painted with {colour}; "
-        f"palette={label.palette().color(QPalette.ColorRole.WindowText).name()}"
-    )
+from tests.qt_helpers import assert_error_colour
 
 
 @pytest.mark.parametrize("initial_error", ["", "This directory cannot be written to."])

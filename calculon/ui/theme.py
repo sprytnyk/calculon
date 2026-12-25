@@ -1,6 +1,6 @@
-"""Dark and light themes."""
-
 from dataclasses import dataclass, field
+from functools import cache
+from string import Template
 
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QStyleFactory,
 )
 
+from ..paths import ASSETS
 from . import icons
 
 
@@ -24,7 +25,7 @@ class Theme:
     border: str
     text: str
     muted: str
-    accent: str  # links, focus borders and primary buttons
+    accent: str
     selection: str
     current_line: str
     result: str
@@ -38,14 +39,13 @@ class Theme:
     heading: str
     label: str
     tag: str
-    misspelled: str  # the wavy line under a misspelled word
-    invalid_number: str  # the wavy line under invalid numeric input
-    error: str  # text of error messages
-    fill_top: str  # main buttons: a gradient from fill_top down to fill; text on_fill
-    # must read at 4.5:1 on both ends, and on a hovered button's lighter fill
+    misspelled: str
+    invalid_number: str
+    error: str
+    fill_top: str
     fill: str
-    on_fill: str  # text on main buttons
-    icons: dict[str, str] = field(default_factory=dict, compare=False)  # menu and sidebar
+    on_fill: str
+    icons: dict[str, str] = field(default_factory=dict, compare=False)
 
     @property
     def is_dark(self) -> bool:
@@ -53,29 +53,41 @@ class Theme:
 
     @property
     def edge(self) -> str:
-        """Top border of buttons and cards: a little lighter in dark mode, as if lit from above."""
         if not self.is_dark:
             return self.border
         return QColor(self.border).lighter(135).name()
 
     def accent_alpha(self, alpha: int) -> str:
-        """The accent, see-through, for stylesheets: soft fills and outlines."""
         c = QColor(self.accent)
         return f"rgba({c.red()}, {c.green()}, {c.blue()}, {alpha})"
 
 
-# Ember: warm greys with orange highlights
-# icon colours: bright shades on dark, deeper ones on light
 ICONS_DARK = {
-    "neutral": "#a3a7b1", "blue": "#6cb6ff", "amber": "#f2b35e", "violet": "#b794f6",
-    "green": "#68d391", "teal": "#4fd1c5", "cyan": "#63c5ea", "rose": "#ff7b93",
-    "red": "#ff6b6b", "yellow": "#f6d365", "indigo": "#8c9eff",
-}  # fmt: skip
+    "neutral": "#a3a7b1",
+    "blue": "#6cb6ff",
+    "amber": "#f2b35e",
+    "violet": "#b794f6",
+    "green": "#68d391",
+    "teal": "#4fd1c5",
+    "cyan": "#63c5ea",
+    "rose": "#ff7b93",
+    "red": "#ff6b6b",
+    "yellow": "#f6d365",
+    "indigo": "#8c9eff",
+}
 ICONS_LIGHT = {
-    "neutral": "#64748b", "blue": "#2563eb", "amber": "#d97706", "violet": "#7c3aed",
-    "green": "#16a34a", "teal": "#0d9488", "cyan": "#0891b2", "rose": "#e11d48",
-    "red": "#dc2626", "yellow": "#ca8a04", "indigo": "#4f46e5",
-}  # fmt: skip
+    "neutral": "#64748b",
+    "blue": "#2563eb",
+    "amber": "#d97706",
+    "violet": "#7c3aed",
+    "green": "#16a34a",
+    "teal": "#0d9488",
+    "cyan": "#0891b2",
+    "rose": "#e11d48",
+    "red": "#dc2626",
+    "yellow": "#ca8a04",
+    "indigo": "#4f46e5",
+}
 
 
 DARK = Theme(
@@ -141,17 +153,32 @@ LIGHT = Theme(
 )
 
 
-# Glacier, the default: Tailwind's slate greys and accents, like the sprytnyk/ip page
 GLACIER_ICONS_DARK = {
-    "neutral": "#94a3b8", "blue": "#60a5fa", "amber": "#fbbf24", "violet": "#a78bfa",
-    "green": "#34d399", "teal": "#2dd4bf", "cyan": "#22d3ee", "rose": "#fb7185",
-    "red": "#f87171", "yellow": "#facc15", "indigo": "#818cf8",
-}  # fmt: skip
+    "neutral": "#94a3b8",
+    "blue": "#60a5fa",
+    "amber": "#fbbf24",
+    "violet": "#a78bfa",
+    "green": "#34d399",
+    "teal": "#2dd4bf",
+    "cyan": "#22d3ee",
+    "rose": "#fb7185",
+    "red": "#f87171",
+    "yellow": "#facc15",
+    "indigo": "#818cf8",
+}
 GLACIER_ICONS_LIGHT = {
-    "neutral": "#64748b", "blue": "#2563eb", "amber": "#d97706", "violet": "#7c3aed",
-    "green": "#059669", "teal": "#0d9488", "cyan": "#0891b2", "rose": "#e11d48",
-    "red": "#dc2626", "yellow": "#ca8a04", "indigo": "#4f46e5",
-}  # fmt: skip
+    "neutral": "#64748b",
+    "blue": "#2563eb",
+    "amber": "#d97706",
+    "violet": "#7c3aed",
+    "green": "#059669",
+    "teal": "#0d9488",
+    "cyan": "#0891b2",
+    "rose": "#e11d48",
+    "red": "#dc2626",
+    "yellow": "#ca8a04",
+    "indigo": "#4f46e5",
+}
 
 GLACIER_DARK = Theme(
     name="dark",
@@ -215,25 +242,22 @@ GLACIER_LIGHT = Theme(
     icons=GLACIER_ICONS_LIGHT,
 )
 
-# the themes in Settings → Appearance and the View menu, each as (dark, light)
 PALETTES = {"glacier": (GLACIER_DARK, GLACIER_LIGHT), "ember": (DARK, LIGHT)}
 
-UI_FONT_SCALE = 1.15  # menus, sidebar and dialogs a bit larger than the system default
+UI_FONT_SCALE = 1.15
 _base_font: list[QFont] = []
 _style: list[QStyle] = []
 
 
 class _Style(QProxyStyle):
-    """Fusion with larger icons in menus and lists, and plain dialog buttons."""
-
-    def pixelMetric(self, metric, option=None, widget=None) -> int:  # noqa: N802
+    def pixelMetric(self, metric, option=None, widget=None) -> int:
         if metric == QStyle.PixelMetric.PM_SmallIconSize:
             return icons.ICON_SIZE
         return super().pixelMetric(metric, option, widget)
 
-    def drawPrimitive(self, element, option, painter, widget=None) -> None:  # noqa: N802
+    def drawPrimitive(self, element, option, painter, widget=None) -> None:
         if element == QStyle.PrimitiveElement.PE_FrameFocusRect and isinstance(widget, QPushButton):
-            return  # the themed border already shows keyboard focus
+            return
         primitive = QStyle.PrimitiveElement
         if (
             element in (primitive.PE_IndicatorArrowLeft, primitive.PE_IndicatorArrowRight)
@@ -250,8 +274,7 @@ class _Style(QProxyStyle):
             return
         super().drawPrimitive(element, option, painter, widget)
 
-    def styleHint(self, hint, option=None, widget=None, data=None) -> int:  # noqa: N802
-        # no stock icons (red cross, green tick) on OK, Cancel, Yes, No, Close
+    def styleHint(self, hint, option=None, widget=None, data=None) -> int:
         if hint == QStyle.StyleHint.SH_DialogButtonBox_ButtonsHaveIcons:
             return 0
         return super().styleHint(hint, option, widget, data)
@@ -308,145 +331,27 @@ def apply(app: QApplication, theme: Theme) -> None:
         p.setColor(QPalette.ColorGroup.Disabled, role, QColor(theme.muted))
     if app.palette() != p:
         app.setPalette(p)
-    css = f"""
-        QMainWindow::separator {{ background: {theme.border}; width: 1px; }}
-        QSplitter::handle {{ background: {theme.border}; }}
-        QTabBar#sheets::tab {{ background: {theme.sidebar}; color: {theme.muted};
-            padding: 6px 6px 8px 12px; border-top: 2px solid transparent;
-            border-right: 1px solid {theme.border}; min-width: 136px; max-width: 260px; }}
-        QTabBar#sheets::tab:hover {{ background: {theme.surface}; color: {theme.text}; }}
-        QTabBar#sheets::tab:selected {{ background: {theme.bg}; color: {theme.text};
-            border-top: 2px solid {theme.accent}; }}
-        QTabBar#sheets::scroller {{ width: 60px; }}
-        QTabBar#sheets QToolButton {{ border: none; background: {theme.sidebar}; }}
-        QTabBar#sheets QToolButton#ScrollLeftButton {{ border-left: 1px solid {theme.border}; }}
-        QTabBar#sheets QToolButton:enabled:hover {{ background: {theme.surface}; }}
-        QTabBar#sheets QToolButton:pressed {{ background: {theme.selection}; }}
-        QTabBar#sheets QToolButton#tabClose {{ margin-right: 8px; border-radius: 4px;
-            background: transparent; }}
-        QTabBar#sheets QToolButton#tabClose:hover {{ background: {theme.border}; }}
-        QStatusBar {{ background: {theme.sidebar}; color: {theme.muted};
-                      border-top: 1px solid {theme.border}; }}
-        QStatusBar QLabel {{ color: {theme.muted}; padding: 0 6px; }}
-        QStatusBar QLabel#total {{ color: {theme.result}; font-weight: 600; }}
-        QStatusBar QLabel#vimMode {{ color: {theme.text}; font-weight: 600; }}
-        QStatusBar QWidget#vimCommandBar QLabel {{ color: {theme.text}; padding: 0; }}
-        QStatusBar QWidget#vimCommandBar QLineEdit {{ background: transparent; border: none;
-                                                     color: {theme.text}; padding: 0; }}
-        QTreeWidget {{ background: {theme.sidebar}; border: none; outline: 0;
-                       show-decoration-selected: 0; }}
-        QTreeWidget::item {{ padding: 4px 2px; }}
-        QTreeWidget#sheetTree::item:selected, QTreeWidget#sheetTree::item:hover {{
-            background: transparent; color: {theme.text}; }}
-        QTreeWidget:!focus::item:selected {{ color: {theme.text}; }}
-        QLineEdit#search {{ background: {theme.bg}; border: 1px solid {theme.border};
-                            border-radius: 8px; padding: 4px 8px; }}
-        QLineEdit#search:focus {{ border-color: {theme.accent}; }}
-        QPlainTextEdit {{ border: none; selection-background-color: {theme.selection}; }}
-        QToolButton#sidebarButton {{ border: none; padding: 4px 6px; border-radius: 6px;
-                                     color: {theme.muted}; }}
-        QToolButton#sidebarButton:hover {{ background: {theme.surface}; color: {theme.text}; }}
-        QWidget#conflictNotice {{ background: {theme.surface}; }}
-        QLabel#banner {{ background: {theme.surface}; color: {theme.muted}; padding: 6px 12px;
-                         border-bottom: 1px solid {theme.border}; }}
-        QWidget#findBar {{ background: {theme.sidebar}; border-top: 1px solid {theme.border}; }}
-        QLabel#findCount {{ color: {theme.muted}; padding: 0 6px; }}
-        QToolButton#findButton {{ border: none; padding: 4px; border-radius: 6px; }}
-        QToolButton#findButton:hover {{ background: {theme.surface}; }}
-        QListView#completer {{ background: {theme.surface}; border: 1px solid {theme.border};
-                               border-top-color: {theme.edge}; padding: 4px 0; outline: 0; }}
-        QMenu {{ background: {theme.surface}; border: 1px solid {theme.border};
-                 border-top-color: {theme.edge}; padding: 5px; }}
-        QMenu::item {{ padding: 6px 28px 6px 8px; border-radius: 6px; }}
-        QMenu::item:selected {{ background: {theme.selection}; }}
-        QMenu::icon {{ padding-left: 6px; }}
-        QMenu::indicator {{ width: 8px; height: 8px; margin-left: 8px; }}
-        QMenu::indicator:checked {{ background: {theme.accent}; border-radius: 4px; }}
-        QMenu::separator {{ height: 1px; background: {theme.border}; margin: 4px 8px; }}
-        QMenuBar {{ background: {theme.sidebar}; border: none; padding: 2px 4px; }}
-        QMenuBar::item {{ background: transparent; color: {theme.text}; padding: 4px 10px;
-                          margin: 1px 1px; border: none; border-radius: 7px; }}
-        QMenuBar::item:selected {{ background: {theme.surface}; }}
-        QMenuBar::item:pressed {{ background: {theme.selection}; }}
-        QToolTip {{ background: {theme.surface}; color: {theme.text};
-                    border: 1px solid {theme.border}; padding: 3px 8px; }}
-        QStatusBar QLabel#statusMessage {{
-            background: {theme.surface}; color: {theme.text};
-            border: 1px solid {theme.border}; border-top-color: {theme.edge};
-            border-radius: 8px; padding: 3px 8px; }}
-        QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px 1px; }}
-        QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 1px 2px; }}
-        QScrollBar::handle {{ background: {theme.edge}; border-radius: 4px; }}
-        QScrollBar::handle:hover, QScrollBar::handle:pressed {{ background: {theme.muted}; }}
-        QScrollBar::handle:vertical {{ min-height: 28px; }}
-        QScrollBar::handle:horizontal {{ min-width: 28px; }}
-        QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none;
-                                                      background: none; }}
-        QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
-        QScrollBar#sheetScroll:vertical {{ width: 12px; margin: 0; }}
-        QScrollBar#sheetScroll::handle {{ background: transparent; min-height: 32px; }}
-        """ + controls_stylesheet(theme)
+    css = render_style("window", theme) + controls_stylesheet(theme)
     if app.styleSheet() != css:
         app.setStyleSheet(css)
 
 
+@cache
+def _template(name: str) -> Template:
+    return Template((ASSETS / "styles" / f"{name}.qss").read_text(encoding="utf-8"))
+
+
+def render_style(name: str, theme: Theme, **values: str) -> str:
+    return _template(name).substitute(vars(theme), edge=theme.edge, **values)
+
+
 def controls_stylesheet(t: Theme) -> str:
-    """Text fields, dropdowns, number fields and buttons everywhere in the app."""
     down = icons.arrow_file("caret_down", t.muted).as_posix()
     up = icons.arrow_file("caret_up", t.muted).as_posix()
-    return f"""
-    QLineEdit, QComboBox, QAbstractSpinBox {{
-        background: {t.bg}; color: {t.text}; border: 1px solid {t.border};
-        border-radius: 8px; padding: 5px 10px; min-height: 22px;
-        selection-background-color: {t.selection}; selection-color: {t.text}; }}
-    QLineEdit:hover, QComboBox:hover, QAbstractSpinBox:hover {{ border-color: {t.muted}; }}
-    QLineEdit:focus, QComboBox:focus, QComboBox:on, QAbstractSpinBox:focus {{
-        border-color: {t.accent}; }}
-    QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled {{ color: {t.muted}; }}
-    QComboBox QLineEdit, QAbstractSpinBox QLineEdit {{
-        border: none; background: transparent; padding: 0; min-height: 0; }}
-    QComboBox {{ combobox-popup: 0; }}
-    QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right;
-        width: 28px; border: none; background: transparent; }}
-    QComboBox::down-arrow {{ image: url("{down}"); width: 12px; height: 12px; }}
-    QComboBox::down-arrow:on {{ image: url("{up}"); }}
-    QComboBox QAbstractItemView {{
-        background: {t.surface}; color: {t.text}; border: 1px solid {t.border};
-        border-top-color: {t.edge}; padding: 4px; outline: 0; }}
-    QComboBox QAbstractItemView::item {{ padding: 6px 10px; min-height: 22px;
-        border-radius: 6px; }}
-    QComboBox QAbstractItemView::item:selected,
-    QComboBox QAbstractItemView::item:hover {{ background: {t.selection}; color: {t.text}; }}
-    QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
-        subcontrol-origin: border; width: 24px; border: none; background: transparent; }}
-    QAbstractSpinBox::up-button {{ subcontrol-position: top right;
-        border-top-right-radius: 8px; }}
-    QAbstractSpinBox::down-button {{ subcontrol-position: bottom right;
-        border-bottom-right-radius: 8px; }}
-    QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{
-        background: {t.surface}; }}
-    QAbstractSpinBox::up-arrow {{ image: url("{up}"); width: 10px; height: 10px; }}
-    QAbstractSpinBox::down-arrow {{ image: url("{down}"); width: 10px; height: 10px; }}
-    QPushButton {{ background: {t.surface}; color: {t.text}; border: 1px solid {t.border};
-        border-top-color: {t.edge}; border-radius: 9px; padding: 7px 18px; min-width: 64px; }}
-    QPushButton:hover {{ border-color: {t.muted}; }}
-    QPushButton:pressed {{ background: {t.selection}; }}
-    QPushButton:focus {{ border-color: {t.accent}; }}
-    QPushButton#primary {{
-        background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
-                                    stop: 0 {t.fill_top}, stop: 1 {t.fill});
-        border: 1px solid {t.fill}; border-top-color: {t.fill_top};
-        color: {t.on_fill}; font-weight: 600; }}
-    QPushButton#primary:hover {{
-        background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
-                                    stop: 0 {t.fill_top}, stop: 1 {lighter(t.fill)});
-        border-color: {lighter(t.fill)}; border-top-color: {t.fill_top}; }}
-    QPushButton#primary:pressed {{ background: {t.fill}; border-color: {t.fill}; }}
-    """
+    return render_style("controls", t, up=up, down=down, hover=lighter(t.fill))
 
 
 def lighter(colour: str, amount: float = 0.1) -> str:
-    """The colour mixed with a little white, for hover. QColor.lighter() makes blue harsher."""
     c = QColor(colour)
     mix = [round(v + (255 - v) * amount) for v in (c.red(), c.green(), c.blue())]
     return QColor(*mix).name()

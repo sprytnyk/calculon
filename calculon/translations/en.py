@@ -1,8 +1,5 @@
-"""English UI text. Sheets understand English and Ukrainian words in any language."""
-
 T = {
     "app_name": "Calculon",
-    # menus
     "menu_file": "&File",
     "menu_edit": "&Edit",
     "menu_view": "&View",
@@ -27,7 +24,6 @@ T = {
     "copy_with_results": "Copy Sheet with Results",
     "insert_total": "Insert Total",
     "insert_reference": "Insert Line Reference",
-    # words the two above type into the sheet
     "word_total": "total",
     "word_prev": "prev",
     "word_line": "line",
@@ -127,13 +123,11 @@ T = {
     "vim_hint": "Show or hide the hint at the cursor",
     "refresh_rates": "Refresh Exchange Rates",
     "about": "About Calculon",
-    # autocomplete: what kind of word a suggestion is
     "kind_variable": "variable",
     "kind_function": "function",
     "kind_currency": "currency",
     "kind_unit": "unit",
     "kind_keyword": "word",
-    # sidebar
     "search": "Search sheets",
     "pinned": "Pinned",
     "sheets": "Sheets",
@@ -152,7 +146,6 @@ T = {
     "untitled": "Untitled",
     "directory": "New directory",
     "no_results": "No sheets found",
-    # editor
     "save_note": 'Save changes to "{name}"?',
     "discard": "&Discard",
     "save_in": 'Save sheet in "{directory}"',
@@ -176,14 +169,12 @@ T = {
     "save_copy": "Save a copy",
     "recovered_sheet": "Recovered {name}",
     "trash_preview_failed": 'Couldn\'t open "{name}" from Trash.\n\n{error}',
-    # rates status
     "rates_updating": "Updating rates…",
     "rates_ok": "Rates: {when} · {source}",
     "rates_error": "Rates offline ({error}) · using {when}",
     "rates_never": "no rates yet",
     "rates_bundled": "bundled snapshot",
     "rates_tip": "Click to refresh exchange rates",
-    # settings dialog
     "settings_title": "Settings",
     "cancel": "Cancel",
     "save": "Save",
@@ -302,7 +293,6 @@ T = {
     "test_ok": "Works: {count} currencies, base {base}.",
     "test_fail": "Doesn't work: {error}",
     "restart_note": "Language changes apply right away.",
-    # about
     "update_checking": "Checking for updates…",
     "update_none": "Calculon is up to date",
     "update_newer": "<a href='{url}'>Calculon {version} is available on GitHub</a>",

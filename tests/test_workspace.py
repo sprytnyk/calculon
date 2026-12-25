@@ -4,8 +4,8 @@ import shutil
 
 import pytest
 
-from calculon import sessions
 from calculon.file_sync import Action, Conflict, Decision, decide
+from calculon.repositories import sessions
 from calculon.sessions import Session
 from calculon.storage import SheetStore, StorageError, create_file
 from calculon.workspace import EXTERNAL, HELP, NOTE, SHEET, TRASHED, Document, Workspace
@@ -14,6 +14,11 @@ from calculon.workspace import EXTERNAL, HELP, NOTE, SHEET, TRASHED, Document, W
 @pytest.fixture
 def workspace(tmp_path):
     return Workspace(SheetStore(tmp_path / "sheets"))
+
+
+def test_create_directory_preserves_explicit_parent(workspace):
+    assert workspace.create_directory("Work", "Reports") == "Work/Reports"
+    assert workspace.create_directory("", "Personal") == "Personal"
 
 
 def test_path_owner_survives_first_save_and_directory_move(workspace):
@@ -67,6 +72,30 @@ def test_legacy_layout_migrates_notes_independently(workspace, tmp_path):
     reopened = Session(workspace.store.root, tmp_path)
     assert reopened.restore(again, []).id == active.id
     assert reopened.expanded == {"Work"}
+
+
+def test_restore_v1_7_1_tabs_and_draft(workspace, tmp_path):
+    sheet = workspace.create_sheet("", "Welcome")
+    workspace.create_directory("", "Work")
+    session = Session(workspace.root, tmp_path)
+    uid = "1eb78ce313254e089b9e585758ccde22"
+    tabs = [
+        {"kind": "sheet", "key": "Welcome.txt", "id": "7182464461ad401f90f7eec35e7ac361"},
+        {"kind": "note", "key": uid, "id": uid, "directory": "Work"},
+    ]
+    session.path.write_text(json.dumps({"active": 1, "tabs": tabs, "expanded": ["Work"]}))
+    notes = workspace.root / ".notes"
+    notes.mkdir()
+    text = "Чернетка 📚\n1 + 2"
+    (notes / f"{uid}.txt").write_text(text, encoding="utf-8")
+
+    active = session.restore(workspace, [sheet])
+    welcome, draft = workspace.documents
+    assert welcome.identity == (SHEET, sheet)
+    assert active is draft
+    assert draft.note == text
+    assert draft.directory == "Work"
+    assert session.expanded == {"Work"}
 
 
 def test_copying_sheets_recovers_notes_without_the_local_layout(workspace, tmp_path):

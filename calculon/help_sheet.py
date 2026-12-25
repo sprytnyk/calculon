@@ -1,5 +1,3 @@
-"""Load the built-in help in the same number format as the user's sheets."""
-
 from .engine.numbers import separators
 from .paths import HELP_DIR
 

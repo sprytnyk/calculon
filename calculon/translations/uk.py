@@ -1,8 +1,5 @@
-"""Український текст інтерфейсу. Аркуші розуміють англійські й українські слова."""
-
 T = {
     "app_name": "Calculon",
-    # menus
     "menu_file": "&Файл",
     "menu_edit": "&Редагування",
     "menu_view": "&Вигляд",
@@ -27,7 +24,6 @@ T = {
     "copy_with_results": "Копіювати аркуш із результатами",
     "insert_total": 'Вставити "разом"',
     "insert_reference": "Вставити посилання на рядок",
-    # слова, які вставляють два пункти вище
     "word_total": "разом",
     "word_prev": "попередній",
     "word_line": "рядок",
@@ -127,13 +123,11 @@ T = {
     "vim_hint": "Показати або сховати підказку біля курсора",
     "refresh_rates": "Оновити курси валют",
     "about": "Про Calculon",
-    # автодоповнення: що це за слово
     "kind_variable": "змінна",
     "kind_function": "функція",
     "kind_currency": "валюта",
     "kind_unit": "одиниця",
     "kind_keyword": "слово",
-    # sidebar
     "search": "Пошук аркушів",
     "pinned": "Закріплені",
     "sheets": "Аркуші",
@@ -152,7 +146,6 @@ T = {
     "untitled": "Без назви",
     "directory": "Нова тека",
     "no_results": "Аркушів не знайдено",
-    # editor
     "save_note": 'Зберегти зміни в "{name}"?',
     "discard": "&Не зберігати",
     "save_in": 'Зберегти аркуш у теці "{directory}"',
@@ -180,14 +173,12 @@ T = {
     "save_copy": "Зберегти копію",
     "recovered_sheet": "Копія {name}",
     "trash_preview_failed": 'Не вдалося відкрити "{name}" із кошика.\n\n{error}',
-    # rates status
     "rates_updating": "Оновлення курсів…",
     "rates_ok": "Курси: {when} · {source}",
     "rates_error": "Курси офлайн ({error}) · від {when}",
     "rates_never": "курсів ще немає",
     "rates_bundled": "вбудований знімок",
     "rates_tip": "Натисніть, щоб оновити курси валют",
-    # settings dialog
     "settings_title": "Налаштування",
     "cancel": "Скасувати",
     "save": "Зберегти",
@@ -371,7 +362,6 @@ T = {
     "test_ok": "Працює: {count} валют, база {base}.",
     "test_fail": "Не працює: {error}",
     "restart_note": "Мова змінюється одразу.",
-    # about
     "update_checking": "Перевірка оновлень…",
     "update_none": "У вас найновіша версія Calculon",
     "update_newer": "<a href='{url}'>Calculon {version} доступний на GitHub</a>",

@@ -1,5 +1,3 @@
-"""GUI startup and command-line options."""
-
 import sys
 from multiprocessing import get_context
 from unittest.mock import Mock, call
@@ -11,7 +9,7 @@ from calculon import __main__ as entry
 from calculon import __version__, paths
 from calculon.instance import Instance
 from calculon.ui import directory_dialog
-from tests.test_ui import wait_for
+from tests.qt_helpers import wait_for
 
 
 def test_desktop_id_is_ready_when_qt_starts(app, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -32,14 +30,13 @@ def test_version(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[
 
 
 def test_self_test_flag_runs_the_self_test(monkeypatch: pytest.MonkeyPatch) -> None:
-    # the real self-test takes over a second; builds run it in CI
     monkeypatch.setattr(sys, "argv", ["calculon", "--self-test"])
     monkeypatch.setattr(entry, "self_test", lambda: 1)
     assert entry.main() == 1
 
 
 def test_say_without_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "stdout", None)  # windowed Windows builds
+    monkeypatch.setattr(sys, "stdout", None)
     entry.say("calculon")
 
 

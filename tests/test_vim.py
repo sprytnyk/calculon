@@ -1,5 +1,3 @@
-"""Vim mode through side-vim: how Calculon hooks it up. side-vim's own keys are tested there."""
-
 import sys
 from pathlib import Path
 
@@ -15,9 +13,8 @@ from calculon.ui.editor import visible_tooltip
 from calculon.ui.settings_dialog import SettingsDialog
 from calculon.ui.shortcuts_dialog import ShortcutsDialog
 from calculon.ui.vim import ctrl
-from tests.test_ui import off_centre, pump, spell_window, underlined, wait_for
+from tests.qt_helpers import off_centre, pump, spell_window, underlined, wait_for
 
-# Qt's Ctrl, for the app's shortcuts, is Cmd on macOS. Vim's Ctrl is the Control key there.
 APP_CTRL = Qt.KeyboardModifier.ControlModifier
 VIM_CTRL = control_modifier()
 TEXT = "rent = $900\nfood = $300\nrent + food"
@@ -25,7 +22,6 @@ TEXT = "rent = $900\nfood = $300\nrent + food"
 
 @pytest.fixture
 def vim(open_window, window_settings, tmp_path, monkeypatch, app):
-    """Open the test sheet with Vim already enabled and the cursor at the start."""
     sheets = tmp_path / "sheets"
     sheets.mkdir()
     (sheets / "Sheet.txt").touch()
@@ -46,8 +42,6 @@ def esc(widget) -> None:
 
 
 def type_ukrainian(widget, text: str) -> None:
-    """Key presses with Cyrillic text, as the Ukrainian layout sends them. QTest's
-    keyClicks aborts the test run on anything past Latin-1."""
     for ch in text:
         for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
             event = QKeyEvent(kind, ord(ch.upper()), Qt.KeyboardModifier.NoModifier, ch)
@@ -57,7 +51,7 @@ def type_ukrainian(widget, text: str) -> None:
 def test_off_by_default(window) -> None:
     assert window.settings.vim_mode is False
     assert not window.editor.vim_on()
-    assert window.editor.vim is None  # side-vim isn't even attached
+    assert window.editor.vim is None
     assert window.vim_mode_label.isHidden()
     assert window.vim_command_bar is None
 
@@ -65,7 +59,7 @@ def test_off_by_default(window) -> None:
 def test_mode_and_pending_keys_in_the_status_bar(vim, app) -> None:
     ed, mode, pending = vim.editor, vim.vim_mode_label, vim.vim_pending_label
     bar = vim.statusBar()
-    assert mode.isHidden()  # Normal mode shows nothing, as in vim
+    assert mode.isHidden()
     QTest.keyClicks(ed, "i")
     assert mode.text() == "-- INSERT --" and mode.isVisible()
     pump(app)
@@ -293,11 +287,7 @@ def test_cursor_hint_stays_until_toggled_or_moving(vim, app, monkeypatch) -> Non
 
 
 class MacTooltipKeys(QObject):
-    """On macOS, Qt closes the tooltip at once when any key but a modifier goes down or
-    up (QTipLabel::eventFilter in qtooltip.cpp). Like Qt's, this filter is on the app,
-    so it runs before the editor's."""
-
-    def eventFilter(self, _watched, event) -> bool:  # noqa: N802
+    def eventFilter(self, _watched, event) -> bool:
         if event.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease) and not (
             Qt.Key.Key_Shift <= event.key() <= Qt.Key.Key_ScrollLock
         ):
@@ -314,7 +304,6 @@ def send_k(ed, kind: QEvent.Type, repeat: bool) -> None:
 
 
 def k_down(ed, repeat: bool = False) -> None:
-    """Shift+K going down, as Qt sends it: ShortcutOverride, then KeyPress."""
     send_k(ed, QEvent.Type.ShortcutOverride, repeat)
     send_k(ed, QEvent.Type.KeyPress, repeat)
 
@@ -339,7 +328,6 @@ def test_k_hint_stays_after_k_comes_up(vim, app, mac) -> None:
         return visible_tooltip()
 
     def wait_hidden() -> None:
-        # QToolTip.hideText closes the tooltip after 300 ms. The macOS rule closes it at once.
         wait_for(app, lambda: not QToolTip.isVisible())
 
     try:
@@ -349,11 +337,10 @@ def test_k_hint_stays_after_k_comes_up(vim, app, mac) -> None:
         wait_hidden()
         assert shown() == ""
 
-        # Holding K down toggles the hint once, when K comes up
         k_down(ed)
         assert shown() == ""
         for _ in range(3):
-            if not mac:  # X11 repeats the release too
+            if not mac:
                 k_up(ed, repeat=True)
             k_down(ed, repeat=True)
         k_up(ed)
@@ -361,7 +348,6 @@ def test_k_hint_stays_after_k_comes_up(vim, app, mac) -> None:
         QTest.keyClicks(ed, "K")
         wait_hidden()
 
-        # Another key pressed while K is down cancels K
         k_down(ed)
         QTest.keyClicks(ed, "j")
         k_up(ed)
@@ -436,7 +422,7 @@ def test_esc_closes_autocomplete_before_leaving_insert(vim, app) -> None:
     pump(app)
     popup = ed._completer.popup()
     assert popup.isVisible()
-    esc(popup)  # keys go to the popup while it's open
+    esc(popup)
     assert not popup.isVisible()
     assert ed.vim.mode is Mode.INSERT
     esc(ed)
@@ -453,8 +439,8 @@ def test_slash_searches_and_enter_goes_back_to_the_sheet(vim, app) -> None:
     assert ed.hasFocus()
     cur = ed.textCursor()
     assert not cur.hasSelection()
-    assert cur.position() == TEXT.index("rent + food")  # the next one after the cursor
-    QTest.keyClicks(ed, "n")  # goes round to the first
+    assert cur.position() == TEXT.index("rent + food")
+    QTest.keyClicks(ed, "n")
     assert ed.textCursor().position() == 0
     QTest.keyClicks(ed, "N")
     assert ed.textCursor().position() == TEXT.index("rent + food")
@@ -467,7 +453,7 @@ def test_question_mark_searches_backward(vim) -> None:
     QTest.keyClicks(bar.field, "food")
     QTest.keyClick(bar.field, Qt.Key.Key_Return)
     assert ed.textCursor().position() == TEXT.index("food")
-    QTest.keyClicks(ed, "n")  # n keeps going backward
+    QTest.keyClicks(ed, "n")
     assert ed.textCursor().position() == TEXT.rindex("food")
 
 
@@ -478,7 +464,7 @@ def test_esc_in_the_find_bar_puts_the_cursor_back(vim, app) -> None:
     QTest.keyClicks(ed, "/")
     QTest.keyClicks(bar.field, "rent")
     pump(app)
-    assert ed.textCursor().position() != start  # the live search moved it
+    assert ed.textCursor().position() != start
     esc(bar.field)
     assert not bar.isVisible()
     assert ed.textCursor().position() == start
@@ -489,13 +475,13 @@ def test_esc_in_the_find_bar_puts_the_cursor_back(vim, app) -> None:
 def test_ctrl_f_is_vims_in_normal_mode_and_find_in_insert(vim, app) -> None:
     ed, bar = vim.editor, vim.find_bar
     QTest.keyClick(ed, Qt.Key.Key_F, VIM_CTRL)
-    assert not bar.isVisible()  # page down, as in vim
+    assert not bar.isVisible()
     QTest.keyClicks(ed, "ggi")
     QTest.keyClick(ed, Qt.Key.Key_F, APP_CTRL)
     assert bar.isVisible()
     QTest.keyClicks(bar.field, "food")
     QTest.keyClick(bar.field, Qt.Key.Key_Return)
-    assert ed.vim.mode is Mode.NORMAL  # Enter goes back to Normal mode
+    assert ed.vim.mode is Mode.NORMAL
     assert ed.textCursor().position() == TEXT.index("food")
     assert ed.toPlainText() == TEXT
 
@@ -504,7 +490,7 @@ def test_calculon_commands_still_work_in_normal_mode(vim, app) -> None:
     ed = vim.editor
     QTest.keyClicks(ed, "G$")
     vim.activateWindow()
-    QTest.keyClick(ed, Qt.Key.Key_T, APP_CTRL)  # insert total
+    QTest.keyClick(ed, Qt.Key.Key_T, APP_CTRL)
     assert "total" in ed.toPlainText()
     assert ed.vim.mode is Mode.NORMAL
 
@@ -655,7 +641,7 @@ def test_help_sheet_allows_movement_but_no_edits(vim) -> None:
     assert ed.textCursor().position() > 0
 
 
-@pytest.mark.parametrize("start", ["i", "2d"])  # in Insert mode, or with keys pending
+@pytest.mark.parametrize("start", ["i", "2d"])
 def test_turning_it_off_gives_the_plain_editor_back(vim, start) -> None:
     ed = vim.editor
     QTest.keyClicks(ed, start)
@@ -704,7 +690,7 @@ def test_app_shortcuts_dismiss_cursor_hint(vim, app, action_key) -> None:
     ed = vim.editor
     ed.setFocus()
     if action_key == "toggle_spelling":
-        vim.settings.spell_check = True  # Turn spelling off to skip dictionary discovery.
+        vim.settings.spell_check = True
     action = vim._actions[action_key]
     fired = []
     action.triggered.connect(lambda: fired.append(True))
@@ -741,7 +727,7 @@ def test_shortcuts_window_lists_vim_keys_only_when_on(vim) -> None:
     assert rows["Delete back to where typing started in Insert mode"] == ctrl("U")
     rows = dict(ShortcutsDialog(vim.menuBar(), vim.t, vim).rows())
     assert "Vim keys" not in rows
-    assert "General keys" not in rows  # no part titles with only one part
+    assert "General keys" not in rows
 
 
 @pytest.mark.parametrize("language", ["en", "uk"])
@@ -752,7 +738,7 @@ def test_shortcuts_window_fits_every_row(vim, app, language) -> None:
     dlg.show()
     pump(app)
     tree = dlg.tree
-    assert tree.columnWidth(0) >= tree.sizeHintForColumn(0)  # no text cut short
+    assert tree.columnWidth(0) >= tree.sizeHintForColumn(0)
     dlg.close()
 
 
@@ -780,14 +766,14 @@ def test_switching_sheets_closes_the_search(vim, app) -> None:
     pump(app)
     assert not bar.isVisible()
     assert ed.find_matches() == []
-    assert ed.toPlainText() == ""  # the new sheet, untouched
+    assert ed.toPlainText() == ""
 
 
 def test_esc_never_brings_back_a_cursor_from_another_sheet(vim, app) -> None:
     ed, bar = vim.editor, vim.find_bar
     QTest.keyClicks(ed, "/")
     QTest.keyClicks(bar.field, "food")
-    vim.settings.vim_mode = False  # without vim mode the bar stays open on a new sheet
+    vim.settings.vim_mode = False
     vim.apply_settings()
     vim.new_sheet("")
     vim.settings.vim_mode = True
@@ -806,10 +792,10 @@ def test_the_total_stays_put_as_vim_labels_come_and_go(vim, app, repeats: int) -
     assert vim.total_label.text()
     where = off_centre(vim.total_label, app)
     assert abs(where) <= 2
-    QTest.keyClicks(ed, "i")  # -- INSERT -- at the left
+    QTest.keyClicks(ed, "i")
     assert off_centre(vim.total_label, app) == where
     esc(ed)
-    QTest.keyClicks(ed, "2d")  # pending keys at the right
+    QTest.keyClicks(ed, "2d")
     assert off_centre(vim.total_label, app) == where
     esc(ed)
     assert off_centre(vim.total_label, app) == where
@@ -826,13 +812,11 @@ def test_a_message_leaves_the_vim_mode_alone(vim, app) -> None:
 def test_every_shortcut_row_has_an_icon(vim) -> None:
     tree = ShortcutsDialog(vim.menuBar(), vim.t, vim, vim=True).tree
     items = [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
-    rows = [it for it in items if it.text(1)]  # section headings have no keys
+    rows = [it for it in items if it.text(1)]
     assert [it.text(0) for it in rows if it.icon(0).isNull()] == []
 
 
 def ctrl_w(widget, key: str) -> None:
-    """Press Ctrl+W, then key. A keyboard sends a control character with Ctrl+W, but QTest
-    would send a "w", and an editor types it when Ctrl is the Control key, as on macOS."""
     QTest.sendKeyEvent(QTest.KeyAction.Click, widget, Qt.Key.Key_W, "\x17", VIM_CTRL)
     QTest.keyClicks(widget, key)
 
@@ -868,22 +852,22 @@ def test_ctrl_w_moves_between_the_list_the_sheet_and_the_answers(vim, app) -> No
     pending = vim.vim_pending_label
     vim.activateWindow()
     QTest.keyClick(ed, Qt.Key.Key_W, VIM_CTRL)
-    assert pending.text() == "^W"  # waits for the next key, as in vim
+    assert pending.text() == "^W"
     QTest.keyClicks(ed, "h")
     assert pending.isHidden()
     assert app.focusWidget() is tree
-    ctrl_w(tree, "h")  # nothing further left
+    ctrl_w(tree, "h")
     assert app.focusWidget() is tree
     ctrl_w(tree, "l")
     assert app.focusWidget() is ed
     ctrl_w(ed, "l")
     assert app.focusWidget() is results
-    ctrl_w(results, "l")  # nothing further right
+    ctrl_w(results, "l")
     assert app.focusWidget() is results
     ctrl_w(results, "h")
     assert app.focusWidget() is ed
     assert ed.toPlainText() == TEXT
-    assert ed.textCursor().position() == 0  # h and l went to Ctrl+W, not the cursor
+    assert ed.textCursor().position() == 0
 
 
 def test_ctrl_w_from_an_unsaved_note(vim, app) -> None:
@@ -940,7 +924,7 @@ def test_leaving_the_list_drops_a_ctrl_w(vim, app) -> None:
     assert pending.isHidden()
     tree.setFocus()
     pump(app)
-    QTest.keyClicks(tree, "l")  # no Ctrl+W waiting: l doesn't jump
+    QTest.keyClicks(tree, "l")
     assert app.focusWidget() is tree
 
 
@@ -1022,14 +1006,14 @@ def test_j_k_and_enter_in_the_sheet_list(vim, app) -> None:
     directory = tree.findItems("Work", Qt.MatchFlag.MatchRecursive)[0]
     directory.setExpanded(False)
     tree.setCurrentItem(directory)
-    QTest.keyClick(tree, Qt.Key.Key_Return)  # Enter opens a directory
+    QTest.keyClick(tree, Qt.Key.Key_Return)
     assert directory.isExpanded()
     QTest.keyClicks(tree, "j")
     assert tree.currentItem().text(0) == "Plans"
     QTest.keyClicks(tree, "k")
     assert tree.currentItem() is directory
     QTest.keyClicks(tree, "j")
-    QTest.keyClick(tree, Qt.Key.Key_Return)  # Enter opens a sheet and goes to it
+    QTest.keyClick(tree, Qt.Key.Key_Return)
     assert vim.current == ("sheet", other)
     assert app.focusWidget() is ed
 
@@ -1185,6 +1169,8 @@ def test_delete_shortcut_is_disabled_while_moving(vim) -> None:
     assert vim.current == ("sheet", "Untitled.txt")
     esc(tree)
     assert sidebar.search.isEnabled()
+    assert tree.currentItem() is sidebar._find("directory", "Work")
+    assert sidebar.current_directory() == "Work"
     QTest.keyClick(tree, Qt.Key.Key_Delete)
     assert not vim.store.path("Work").exists()
     assert vim.store.trashed() == [("Work", "Work")]
@@ -1352,10 +1338,10 @@ def test_j_k_and_enter_in_the_answers(vim, app) -> None:
     ed.setPlainText("rent = $900\n\n// food\nfood = $300")
     ed.recalculate()
     ctrl_w(ed, "l")
-    QTest.keyClicks(results, "j")  # past the empty line and the comment
+    QTest.keyClicks(results, "j")
     assert ed.textCursor().position() == 0
-    QTest.keyClicks(results, "j")  # no answer below: stays
-    QTest.keyClicks(results, "i")  # the editor is above the selected answer
+    QTest.keyClicks(results, "j")
+    QTest.keyClicks(results, "i")
     assert results.hasFocus()
     assert vim.message_label.text() == vim.t("reference_earlier_answer")
     QGuiApplication.clipboard().setText("sentinel")
@@ -1368,7 +1354,7 @@ def test_j_k_and_enter_in_the_answers(vim, app) -> None:
 
     ctrl_w(ed, "l")
     QTest.keyClicks(results, "j")
-    QTest.keyClicks(results, "kx")  # x does nothing here, it's not the sheet
+    QTest.keyClicks(results, "kx")
     QTest.keyClicks(results, "y")
     assert QGuiApplication.clipboard().text() == ed.result_text(0)
     assert ed.hasFocus() and ed.textCursor().position() == 0
@@ -1418,14 +1404,14 @@ def test_r_replaces_characters_in_the_sheet(vim, app) -> None:
     ed = vim.editor
     QTest.keyClicks(ed, "3rX")
     assert ed.toPlainText() == "XXXt = $900" + TEXT[11:]
-    assert ed.textCursor().position() == 2  # on the last one, as in vim
+    assert ed.textCursor().position() == 2
     QTest.keyClicks(ed, "u")
     assert ed.toPlainText() == TEXT
-    type_ukrainian(ed, "кц")  # the Ukrainian r, and the character stays as typed
+    type_ukrainian(ed, "кц")
     assert ed.toPlainText() == "цent" + TEXT[4:]
     QTest.keyClicks(ed, "r")
     assert vim.vim_pending_label.text() == "r"
-    esc(ed)  # Esc cancels r
+    esc(ed)
     assert vim.vim_pending_label.isHidden()
     assert ed.toPlainText() == "цent" + TEXT[4:]
 
@@ -1434,12 +1420,12 @@ def test_tilde_switches_case_in_the_sheet(vim) -> None:
     ed = vim.editor
     QTest.keyClicks(ed, "3~")
     assert ed.toPlainText() == "RENt = $900" + TEXT[11:]
-    assert ed.textCursor().position() == 3  # past them, as in vim
+    assert ed.textCursor().position() == 3
     QTest.keyClicks(ed, "u")
     assert ed.toPlainText() == TEXT
     QTest.keyClicks(ed, "jv$~")
     assert ed.toPlainText() == "rent = $900\nFOOD = $300\nrent + food"
-    assert ed.textCursor().position() == 12  # back at the start of the selection
+    assert ed.textCursor().position() == 12
     assert ed.vim.mode is Mode.NORMAL
 
 
@@ -1459,7 +1445,7 @@ def test_r_does_nothing_in_the_sheet_list_or_the_answers(vim, app) -> None:
     type_ukrainian(results, "кц")
     assert ed.toPlainText() == TEXT
     assert vim.vim_pending_label.isHidden()
-    assert [it.text(0) for it in tree.findItems("", all_items)] == names  # nothing renamed
+    assert [it.text(0) for it in tree.findItems("", all_items)] == names
 
 
 def test_pending_r_in_the_sheet_ends_when_it_loses_the_focus(vim, app) -> None:
@@ -1471,7 +1457,7 @@ def test_pending_r_in_the_sheet_ends_when_it_loses_the_focus(vim, app) -> None:
     QTest.keyClicks(tree, "X")
     ed.setFocus()
     pump(app)
-    QTest.keyClicks(ed, "l")  # a motion again, not r's character
+    QTest.keyClicks(ed, "l")
     assert ed.toPlainText() == TEXT
     assert ed.textCursor().position() == 1
     assert vim.vim_pending_label.isHidden()
@@ -1486,7 +1472,18 @@ def test_pane_keys_are_off_without_vim_mode(window, app) -> None:
     ctrl_w(ed, "h")
     assert window.tabs.count() == (2 if sys.platform == "darwin" else 1)
     assert app.focusWidget() is ed
-    assert ed.toPlainText() == "h"  # a plain editor types the h
+    assert ed.toPlainText() == "h"
+
+
+def test_spelling_jumps_after_emoji(vim, app, tmp_path: Path) -> None:
+    spell_window(vim, app, "📌 teh\n📌📌 rnet", tmp_path)
+    ed = vim.editor
+    ed.setFocus()
+    for keys, word in [("]s", "teh"), ("]s", "rnet"), ("[s", "teh")]:
+        QTest.keyClicks(ed, keys)
+        assert ed.textCursor().position() == ed.document().find(word).selectionStart()
+    QTest.keyClicks(ed, "1z=")
+    assert ed.toPlainText() == "📌 the\n📌📌 rnet"
 
 
 def test_spelling_keys(vim, app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1504,11 +1501,11 @@ def test_spelling_keys(vim, app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         QTest.keyClicks(ed, typed)
         return ed.textCursor().position()
 
-    assert [keys("]s"), keys("2]s"), keys("]s"), keys("[s")] == [4, 15, 4, 15]  # round past the end
+    assert [keys("]s"), keys("2]s"), keys("]s"), keys("[s")] == [4, 15, 4, 15]
     assert keys("2[s") == 4
     keys("z=")
     assert menus == [["1 the", "2 tech", "", "Add to Dictionary", "Ignore"]]
-    keys("2z=")  # the second suggestion, without the menu
+    keys("2z=")
     assert (ed.toPlainText(), len(menus)) == ("pay tech rnet\n# оредна plan", 1)
     keys("u")
     assert ed.toPlainText() == "pay teh rnet\n# оредна plan"
@@ -1516,11 +1513,11 @@ def test_spelling_keys(vim, app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert (tmp_path / "words.txt").read_text(encoding="utf-8") == "rnet\n"
     assert keys("]szG") == 15
     assert "оредна" in spell.ignored
-    assert keys("gg]s") == 4  # only teh is left
+    assert keys("gg]s") == 4
     pump(app)
     assert underlined(ed, 0) == ["teh"] and underlined(ed, 1) == []
     ed.set_spell_checker(None)
-    assert keys("0]sz=") == 0  # spell check is off: nothing to find
+    assert keys("0]sz=") == 0
     assert len(menus) == 1
 
 
@@ -1528,7 +1525,6 @@ def test_spelling_keys(vim, app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_z_equals_picks_a_suggestion_by_its_number(
     vim, app, tmp_path: Path, mnemonics: bool
 ) -> None:
-    """1 to 9 pick from the z= list. macOS turns off Qt's &1 menu shortcuts."""
     spell_window(vim, app, "pay teh rent", tmp_path)
     ed = vim.editor
     ed.setFocus()
@@ -1538,14 +1534,14 @@ def test_z_equals_picks_a_suggestion_by_its_number(
         menu = QApplication.activePopupWidget()
         if menu is not None:
             QTest.keyClicks(menu, "2")
-            menu.close()  # when 2 didn't pick, the test then fails instead of waiting
+            menu.close()
 
     qt_set_sequence_auto_mnemonic(mnemonics)
     try:
         QTimer.singleShot(0, press_two)
         QTest.keyClicks(ed, "z=")
     finally:
-        qt_set_sequence_auto_mnemonic(sys.platform != "darwin")  # Qt's own default
+        qt_set_sequence_auto_mnemonic(sys.platform != "darwin")
     assert ed.toPlainText() == "pay tech rent"
 
 
@@ -1555,7 +1551,7 @@ def test_only_insert_mode_hides_the_word_being_typed(vim, app, tmp_path: Path) -
     ed.setFocus()
     QTest.keyClicks(ed, "$")
     pump(app)
-    assert underlined(ed, 0) == ["teh"]  # Normal mode: the cursor is on it, not typing it
+    assert underlined(ed, 0) == ["teh"]
     QTest.keyClicks(ed, "a")
     pump(app)
     assert underlined(ed, 0) == []
@@ -1565,12 +1561,10 @@ def test_only_insert_mode_hides_the_word_being_typed(vim, app, tmp_path: Path) -
 
 
 def test_focus_mode_key_gets_past_vim(vim) -> None:
-    """Vim keeps Ctrl+F for itself. Ctrl+Shift+F must still reach focus mode, or Normal
-    mode would leave you in focus mode with the menu bar hidden."""
     keys = APP_CTRL | Qt.KeyboardModifier.ShiftModifier
     vim.activateWindow()
     assert QTest.qWaitForWindowActive(vim)
-    assert vim.vim_mode_label.isHidden()  # Normal mode
+    assert vim.vim_mode_label.isHidden()
     QTest.keyClick(vim.editor, Qt.Key.Key_F, keys)
     assert vim.menuBar().isHidden()
     QTest.keyClick(vim.editor, Qt.Key.Key_F, keys)

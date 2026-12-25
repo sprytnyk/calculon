@@ -1,0 +1,76 @@
+QMainWindow::separator { background: $border; width: 1px; }
+QSplitter::handle { background: $border; }
+QTabBar#sheets::tab { background: $sidebar; color: $muted;
+    padding: 6px 6px 8px 12px; border-top: 2px solid transparent;
+    border-right: 1px solid $border; min-width: 136px; max-width: 260px; }
+QTabBar#sheets::tab:hover { background: $surface; color: $text; }
+QTabBar#sheets::tab:selected { background: $bg; color: $text;
+    border-top: 2px solid $accent; }
+QTabBar#sheets::scroller { width: 60px; }
+QTabBar#sheets QToolButton { border: none; background: $sidebar; }
+QTabBar#sheets QToolButton#ScrollLeftButton { border-left: 1px solid $border; }
+QTabBar#sheets QToolButton:enabled:hover { background: $surface; }
+QTabBar#sheets QToolButton:pressed { background: $selection; }
+QTabBar#sheets QToolButton#tabClose { margin-right: 8px; border-radius: 4px;
+    background: transparent; }
+QTabBar#sheets QToolButton#tabClose:hover { background: $border; }
+QStatusBar { background: $sidebar; color: $muted;
+              border-top: 1px solid $border; }
+QStatusBar QLabel { color: $muted; padding: 0 6px; }
+QStatusBar QLabel#total { color: $result; font-weight: 600; }
+QStatusBar QLabel#vimMode { color: $text; font-weight: 600; }
+QStatusBar QWidget#vimCommandBar QLabel { color: $text; padding: 0; }
+QStatusBar QWidget#vimCommandBar QLineEdit { background: transparent; border: none;
+                                             color: $text; padding: 0; }
+QTreeWidget { background: $sidebar; border: none; outline: 0;
+               show-decoration-selected: 0; }
+QTreeWidget::item { padding: 4px 2px; }
+QTreeWidget#sheetTree::item:selected, QTreeWidget#sheetTree::item:hover {
+    background: transparent; color: $text; }
+QTreeWidget:!focus::item:selected { color: $text; }
+QLineEdit#search { background: $bg; border: 1px solid $border;
+                    border-radius: 8px; padding: 4px 8px; }
+QLineEdit#search:focus { border-color: $accent; }
+QPlainTextEdit { border: none; selection-background-color: $selection; }
+QToolButton#sidebarButton { border: none; padding: 4px 6px; border-radius: 6px;
+                             color: $muted; }
+QToolButton#sidebarButton:hover { background: $surface; color: $text; }
+QWidget#conflictNotice { background: $surface; }
+QLabel#banner { background: $surface; color: $muted; padding: 6px 12px;
+                 border-bottom: 1px solid $border; }
+QWidget#findBar { background: $sidebar; border-top: 1px solid $border; }
+QLabel#findCount { color: $muted; padding: 0 6px; }
+QToolButton#findButton { border: none; padding: 4px; border-radius: 6px; }
+QToolButton#findButton:hover { background: $surface; }
+QListView#completer { background: $surface; border: 1px solid $border;
+                       border-top-color: $edge; padding: 4px 0; outline: 0; }
+QMenu { background: $surface; border: 1px solid $border;
+         border-top-color: $edge; padding: 5px; }
+QMenu::item { padding: 6px 28px 6px 8px; border-radius: 6px; }
+QMenu::item:selected { background: $selection; }
+QMenu::icon { padding-left: 6px; }
+QMenu::indicator { width: 8px; height: 8px; margin-left: 8px; }
+QMenu::indicator:checked { background: $accent; border-radius: 4px; }
+QMenu::separator { height: 1px; background: $border; margin: 4px 8px; }
+QMenuBar { background: $sidebar; border: none; padding: 2px 4px; }
+QMenuBar::item { background: transparent; color: $text; padding: 4px 10px;
+                  margin: 1px 1px; border: none; border-radius: 7px; }
+QMenuBar::item:selected { background: $surface; }
+QMenuBar::item:pressed { background: $selection; }
+QToolTip { background: $surface; color: $text;
+            border: 1px solid $border; padding: 3px 8px; }
+QStatusBar QLabel#statusMessage {
+    background: $surface; color: $text;
+    border: 1px solid $border; border-top-color: $edge;
+    border-radius: 8px; padding: 3px 8px; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 1px; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 1px 2px; }
+QScrollBar::handle { background: $edge; border-radius: 4px; }
+QScrollBar::handle:hover, QScrollBar::handle:pressed { background: $muted; }
+QScrollBar::handle:vertical { min-height: 28px; }
+QScrollBar::handle:horizontal { min-width: 28px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none;
+                                              background: none; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+QScrollBar#sheetScroll:vertical { width: 12px; margin: 0; }
+QScrollBar#sheetScroll::handle { background: transparent; min-height: 32px; }

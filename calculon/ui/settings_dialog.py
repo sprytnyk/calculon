@@ -1,5 +1,3 @@
-"""Settings window: pages on the left, grouped cards on the right."""
-
 import html
 from dataclasses import replace
 
@@ -34,52 +32,22 @@ from ..settings import TIME_FORMATS, Settings
 from ..spelling import AUTOMATIC_SPELLING, Status, platform_key, probe
 from ..translations import LANGUAGES
 from . import icons
-from .theme import GLACIER_DARK, PALETTES, Theme
+from .theme import GLACIER_DARK, PALETTES, Theme, render_style
 
 
 def _label(text: str) -> str:
-    """Labels sit in their own column, so the trailing colons go."""
     return text.rstrip().rstrip(":")
 
 
 def stylesheet(t: Theme) -> str:
     muted = QColor(t.muted)
     field_border = f"rgba({muted.red()}, {muted.green()}, {muted.blue()}, 105)"
-    return f"""
-    QDialog#settings {{ background: {t.sidebar}; }}
-    QListWidget#nav {{ background: transparent; border: none; outline: 0; }}
-    QListWidget#nav::item {{ padding: 7px 9px; margin: 1px 0; border-radius: 8px;
-                             border: 1px solid transparent; color: {t.text}; }}
-    QListWidget#nav::item:selected {{ background: {t.selection};
-                                      border-color: {t.accent_alpha(70)}; }}
-    QListWidget#nav::item:hover:!selected {{ background: {t.surface}; }}
-    QWidget#page {{ background: {t.bg}; }}
-    QScrollArea#pageScroll {{ background: {t.bg}; border: none;
-                              border-left: 1px solid {t.border}; }}
-    QLabel#pageTitle {{ color: {t.heading}; }}
-    QLabel#cardTitle {{ color: {t.muted}; font-weight: 600; }}
-    QFrame#card {{ background: {t.sidebar}; border: 1px solid {t.border};
-                   border-top-color: {t.edge}; border-radius: 14px; }}
-    QFrame#card QLabel {{ background: transparent; }}
-    QFrame#card QLineEdit, QFrame#card QComboBox, QFrame#card QAbstractSpinBox {{
-        border-color: {field_border}; border-radius: 8px; }}
-    QFrame#card QLineEdit:hover, QFrame#card QComboBox:hover,
-    QFrame#card QAbstractSpinBox:hover {{ border-color: {t.muted}; }}
-    QFrame#card QLineEdit:focus, QFrame#card QComboBox:focus, QFrame#card QComboBox:on,
-    QFrame#card QAbstractSpinBox:focus {{ border-color: {t.accent}; }}
-    QFrame#card QComboBox QLineEdit, QFrame#card QAbstractSpinBox QLineEdit {{ border: none; }}
-    QLabel#hint {{ color: {t.muted}; }}
-    QLabel#code {{ background: {t.surface}; color: {t.text}; border: 1px solid {t.border};
-                   border-radius: 8px; padding: 8px 10px; }}
-    QLabel#testResult {{ color: {t.muted}; }}
-    QLabel#ligatureSample {{ color: {t.operator}; background: {t.bg};
-        border: 1px solid {t.border}; border-radius: 8px; padding: 3px 10px; }}
-    QFrame#footer {{ background: {t.sidebar}; border-top: 1px solid {t.border}; }}
-    """
+    return render_style(
+        "settings", t, field_border=field_border, selected_border=t.accent_alpha(70)
+    )
 
 
 def spell_hint(status: Status, tr) -> str:
-    """What spell check uses here, or what it still needs."""
 
     def names(langs) -> str:
         return ", ".join(tr(f"spell_lang_{lang}") for lang in langs)
@@ -107,8 +75,6 @@ def spell_hint(status: Status, tr) -> str:
 
 
 class Card(QFrame):
-    """A rounded group of rows: a label on the left, a control on the right, a hint below."""
-
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("card")
@@ -277,7 +243,6 @@ class SettingsDialog(QDialog):
         card.add(tr("font_size"), self.font_size)
         self.ligatures = QCheckBox(tr("ligatures"))
         self.ligatures.setChecked(s.ligatures)
-        # the example in the editor's font, ligatures on, so it shows what you get: ⇒ ≠ ≤ →
         sample = QLabel("=>  !=  <=  ->  >=")
         sample.setObjectName("ligatureSample")
         font = QFont(getattr(self.parent(), "font_family", "Fira Code"))
@@ -409,7 +374,7 @@ class SettingsDialog(QDialog):
         self.test_result.setObjectName("testResult")
         self.test_result.setTextFormat(Qt.TextFormat.PlainText)
         self.test_result.setWordWrap(True)
-        self.test_result.hide()  # shown once a test has run
+        self.test_result.hide()
         source.add("", self.test_result)
 
         fmt = Card()
@@ -421,7 +386,6 @@ class SettingsDialog(QDialog):
         return [(tr("section_source"), source), (tr("section_json"), fmt)]
 
     def _rates_help_html(self) -> str:
-        """The help text with the JSON example in a monospace block."""
         mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
         parts = []
         for block in self.t("rates_help").split("\n\n"):
@@ -467,7 +431,6 @@ class SettingsDialog(QDialog):
             font_size=self.font_size.value(),
             ligatures=self.ligatures.isChecked(),
             vim_mode=self.vim_mode.isChecked(),
-            # a greyed-out box keeps what was saved, for when Hunspell turns up
             spell_check=(
                 self.spell_check.isChecked()
                 if self.spell_check.isEnabled()

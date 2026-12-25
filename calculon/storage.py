@@ -1,9 +1,3 @@
-"""Sheets on disk: one .txt per sheet, directories are real directories.
-
-Pins, custom order and where trashed sheets came from live in a small hidden
-file, .calculon.json, in the sheets directory. Trashed sheets go to .trash/.
-"""
-
 import contextlib
 import json
 import os
@@ -24,14 +18,13 @@ _REPLACE_ATTEMPTS = 6
 
 @dataclass
 class Node:
-    name: str  # display name (file name without .txt)
-    rel: str  # path relative to the sheets directory, with "/" separators
+    name: str
+    rel: str
     is_dir: bool
     children: list[Node] = field(default_factory=list)
 
 
 def sheet_file_text(text: str) -> str:
-    """Add a BOM when needed to preserve a leading U+FEFF when Qt loads the file."""
     return "\ufeff" + text if text.startswith("\ufeff") else text
 
 
@@ -53,7 +46,6 @@ class SheetStore:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
-        # mkdir doesn't fail on an existing directory Calculon can't write to, so write a test file
         with tempfile.TemporaryFile(dir=self.root, prefix=".tmp-"):
             pass
         self.meta = self._load_meta()
@@ -70,6 +62,9 @@ class SheetStore:
         data.setdefault("trash", {})
         return data
 
+    def reload(self) -> None:
+        self.meta = self._load_meta()
+
     def _save_meta(self) -> None:
         atomic_write(self.root / META_FILE, json.dumps(self.meta, indent=1, ensure_ascii=False))
 
@@ -79,16 +74,18 @@ class SheetStore:
             raise StorageError(f"outside the sheets directory: {rel}")
         return p
 
+    def is_directory(self, rel: str) -> bool:
+        return self.path(rel).is_dir()
+
     def rel(self, path: Path) -> str:
         return path.resolve().relative_to(self.root.resolve()).as_posix()
 
     @staticmethod
     def display_name(rel: str) -> str:
         name = rel.rsplit("/", 1)[-1]
-        return name[: -len(EXT)] if name.endswith(EXT) else name
+        return name.removesuffix(EXT)
 
     def tree(self, *, before_scan: Callable[[Path], None] | None = None) -> Node:
-        """Build the tree, calling before_scan before listing each directory."""
         return Node("", "", True, self._children("", before_scan))
 
     def _entries(self, directory: str) -> list[Node]:
@@ -99,8 +96,6 @@ class SheetStore:
                     if entry.name.startswith("."):
                         continue
                     try:
-                        # Links can point outside the directory or back into it. A Windows
-                        # junction is a link too, but is_symlink() doesn't count it.
                         if entry.is_symlink() or entry.is_junction():
                             continue
                         is_dir = entry.is_dir()
@@ -136,11 +131,11 @@ class SheetStore:
         return sorted((nodes[n] for n in order + rest), key=lambda node: not node.is_dir)
 
     def pinned(self) -> list[Node]:
-        out = []
-        for rel in self.meta["pinned"]:
-            if self.path(rel).is_file():
-                out.append(Node(self.display_name(rel), rel, False))
-        return out
+        return [
+            Node(self.display_name(rel), rel, False)
+            for rel in self.meta["pinned"]
+            if self.path(rel).is_file()
+        ]
 
     def all_sheets(self) -> list[str]:
         out = []
@@ -154,7 +149,6 @@ class SheetStore:
         return sorted(out, key=str.lower)
 
     def search(self, query: str) -> list[str]:
-        """Sheets whose name or content contains the query (case-insensitive)."""
         q = query.lower().strip()
         if not q:
             return []
@@ -218,7 +212,6 @@ class SheetStore:
     def move(
         self, rel: str, directory: str, index: int | None = None, *, unpin: bool = False
     ) -> str:
-        """Move a sheet or directory into directory, at position index among its siblings."""
         src = self.path(rel)
         dest_dir = self.path(directory) if directory else self.root
         if src.is_dir() and (dest_dir == src or src in dest_dir.parents):
@@ -287,13 +280,29 @@ class SheetStore:
         return dst.name
 
     def trashed(self) -> list[tuple[str, str]]:
-        """(name in trash, original path) pairs."""
         if not self.trash_dir.is_dir():
             return []
-        out = []
-        for entry in sorted(self.trash_dir.iterdir(), key=lambda p: p.name.lower()):
-            out.append((entry.name, self.meta["trash"].get(entry.name, entry.name)))
-        return out
+        originals = self.meta["trash"]
+        entries = sorted(self.trash_dir.iterdir(), key=lambda path: path.name.lower())
+        return [(entry.name, originals.get(entry.name, entry.name)) for entry in entries]
+
+    def trash_node(self, key: str, original: str) -> Node:
+        path = self.trash_dir / key
+        is_dir = path.is_dir() and not path.is_symlink() and not path.is_junction()
+        node = Node(
+            original.rsplit("/", 1)[-1] if is_dir else self.display_name(original), key, is_dir
+        )
+        if is_dir:
+            try:
+                children = sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+            except OSError:
+                return node
+            for child in children:
+                if child.is_symlink() or child.is_junction() or child.name.startswith("."):
+                    continue
+                if child.is_dir() or (child.is_file() and child.suffix == EXT):
+                    node.children.append(self.trash_node(f"{key}/{child.name}", child.name))
+        return node
 
     def read_trashed(self, name: str) -> str:
         root = self.trash_dir.resolve()
@@ -322,7 +331,6 @@ class SheetStore:
         return restored
 
     def _discard_empty_trash_parents(self, restored: str) -> None:
-        """Remove empty Trash directories that match parents of the restored item."""
         parents = {p.as_posix() for p in Path(restored).parents}
         for name, original in self.trashed():
             if original in parents and self._discard_restored_empty_directory(
@@ -332,14 +340,13 @@ class SheetStore:
 
     @staticmethod
     def _discard_restored_empty_directory(src: Path, dst: Path) -> bool:
-        """Discard an empty Trash directory if its original directory exists."""
         if not dst.is_dir() or dst.is_symlink() or dst.is_junction():
             return False
         if src.is_symlink() or src.is_junction():
             return False
         try:
             src.rmdir()
-        except OSError:  # a file or a directory with contents stays in Trash
+        except OSError:
             return False
         return True
 
@@ -429,7 +436,6 @@ def atomic_write(
             f.write(text)
         if external:
             shutil.copymode(path, tmp)
-        # Windows can briefly deny replacement while another process has a file open.
         for attempt in range(_REPLACE_ATTEMPTS):
             try:
                 if expected_text is not None:

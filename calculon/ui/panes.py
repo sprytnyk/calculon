@@ -1,9 +1,3 @@
-"""Vim mode outside the sheet's text. Ctrl+W h and Ctrl+W l move between the sheet
-list, the sheet and its answers, as between vim's windows. In the list and the answers,
-j and k move and Enter opens or copies. In the answers, i inserts a reference at
-the sheet cursor. In the sheet, side-vim reads Ctrl+W and calls jump through its
-window hook."""
-
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QFocusEvent, QKeyEvent
 from PySide6.QtWidgets import QApplication, QWidget
@@ -13,7 +7,6 @@ from .sidebar import DIRECTORY, PINNED, SHEET, TRASHED, TRASHED_DIR, Sidebar
 from .vim import mapped_key
 
 WINDOW = "<C-w>"
-# the key after Ctrl+W, read the way side-vim reads it in the sheet
 WINDOW_KEYS = {"<C-h>": "h", "<Left>": "h", "<C-l>": "l", "<Right>": "l"}
 STEPS = {"h": -1, "l": 1}
 DOWN = "j"
@@ -22,9 +15,7 @@ ENTER = "<CR>"
 
 
 class PaneKeys(QObject):
-    """Vim keys on the sheet list and on the answers."""
-
-    pending_changed = Signal(str)  # "^W" while it waits for the key after Ctrl+W
+    pending_changed = Signal(str)
     command_requested = Signal(object)
 
     def __init__(self, sidebar: Sidebar, editor: SheetEdit, parent: QObject | None = None):
@@ -55,7 +46,7 @@ class PaneKeys(QObject):
             else:
                 target.setFocus(Qt.FocusReason.OtherFocusReason)
 
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         kind = event.type()
         if kind == QEvent.Type.FocusOut:
             if self._waiting:
@@ -76,12 +67,11 @@ class PaneKeys(QObject):
         assert isinstance(event, QKeyEvent)
         token = mapped_key(event, self.editor.vim)
         if token is None:
-            return False  # Shift on its own, say
+            return False
         if token == WINDOW and event.isAutoRepeat():
             event.accept()
             return True
         if kind == QEvent.Type.ShortcutOverride:
-            # after Ctrl+W every key is ours, even Ctrl+L, Calculon's own shortcut
             if (
                 self._waiting
                 or self._renaming
@@ -113,7 +103,7 @@ class PaneKeys(QObject):
         if self._waiting:
             self._wait(False)
             self.jump(watched, WINDOW_KEYS.get(token, token))
-            return True  # a key that isn't h or l ends the wait and does nothing, as in vim
+            return True
         if token == WINDOW:
             self._wait(True)
             return True

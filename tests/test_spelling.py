@@ -1,8 +1,3 @@
-"""Spell check: picking words out of a line, the user's own words, and real Hunspell.
-
-Windows' spell checker has its own tests in test_windows_spelling.py.
-"""
-
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -19,7 +14,7 @@ def found(text: str) -> list[str]:
 
 def test_words_are_prose_only() -> None:
     assert found("Hotel in Lviv 3 nights") == ["Hotel", "in", "Lviv", "nights"]
-    assert found("x2 abc123 total_2 _x VAT USD a") == []  # names, codes, caps, one letter
+    assert found("x2 abc123 total_2 _x VAT USD a") == []
     assert found("see https://exmaple.com, me@exmaple.com or ~/tmp/nottes") == ["see", "or"]
 
 
@@ -51,8 +46,6 @@ def test_without_dictionaries_everything_passes() -> None:
 
 
 class Fake:
-    """Knows only "rent"; no Hunspell needed."""
-
     def check(self, word: str) -> bool:
         return word == "rent"
 
@@ -68,19 +61,19 @@ def test_own_words_ignore_and_vocabulary(tmp_path: Path) -> None:
     checker = SpellChecker(file, extra=["uah", "km"])
     checker.dictionaries["en"] = Fake()
     assert not checker.check("rnet")
-    assert checker.check("UAH") and checker.check("km")  # Calculon's own words, any case
-    assert checker.check("Kyiv")  # built in
+    assert checker.check("UAH") and checker.check("km")
+    assert checker.check("Kyiv")
 
     checker.add("rnet")
-    assert checker.check("rnet") and checker.check("Rnet")  # lower case: any case
+    assert checker.check("rnet") and checker.check("Rnet")
     checker.add("GmbH")
-    assert checker.check("GmbH") and not checker.check("gmbh")  # capitals: as written
+    assert checker.check("GmbH") and not checker.check("gmbh")
     assert file.read_text(encoding="utf-8") == "rnet\nGmbH\n"
-    assert SpellChecker(file).own >= {"rnet", "GmbH"}  # kept for the next start
+    assert SpellChecker(file).own >= {"rnet", "GmbH"}
 
     checker.ignore("zzz")
     assert checker.check("zzz")
-    assert "zzz" not in SpellChecker(file).own  # only until Calculon closes
+    assert "zzz" not in SpellChecker(file).own
 
 
 def test_install_hint_names_what_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -93,9 +86,9 @@ def test_install_hint_names_what_is_missing(monkeypatch: pytest.MonkeyPatch) -> 
     assert no_uk.available and no_uk.missing == ["uk"]
     assert no_uk.install_command() == "sudo apt install hunspell-uk"
     monkeypatch.setattr(spelling, "platform_key", lambda: "darwin")
-    assert nothing.install_command() == ""  # macOS: Homebrew, see the README
+    assert nothing.install_command() == ""
     monkeypatch.setattr(spelling, "platform_key", lambda: "win32")
-    assert nothing.install_command() == ""  # Windows: Settings, see the hint
+    assert nothing.install_command() == ""
 
 
 def test_probe_finds_hunspell_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -139,7 +132,7 @@ def test_hunspell_selects_an_installed_english_variant(
         for name in names:
             (directory / f"{name}.aff").touch()
             (directory / f"{name}.dic").touch()
-    (user / "en_CA.aff").touch()  # incomplete pair
+    (user / "en_CA.aff").touch()
     monkeypatch.setattr(spelling, "platform_key", lambda: "linux")
     monkeypatch.setattr(spelling, "dictionary_dirs", lambda: [user, system])
     monkeypatch.setattr(spelling, "load_library", lambda: object())
@@ -147,9 +140,9 @@ def test_hunspell_selects_an_installed_english_variant(
     status = spelling.probe()
     assert status.english == ("en-GB", "en-US")
     british = {"en": str(user / "en_GB"), "uk": str(system / "uk_UA")}
-    assert status.selected() == british  # Automatic keeps directory priority
+    assert status.selected() == british
     assert status.selected("en-US") == british | {"en": str(system / "en_US")}
-    assert status.selected("en-CA") == british  # a missing preference uses Automatic
+    assert status.selected("en-CA") == british
 
 
 SYSTEM = spelling.probe()
@@ -182,7 +175,7 @@ def test_real_hunspell_suggests(real: SpellChecker) -> None:
     assert "receive" in real.suggest("recieve")
     assert "оренда" in real.suggest("оредна")
     assert "мобільний" in real.suggest("мобілний")
-    assert len(real.suggest("teh")) <= 5  # a long list made the right-click menu too tall
+    assert len(real.suggest("teh")) <= 5
 
 
 @needs_hunspell

@@ -183,6 +183,19 @@ make run
 Run `make site` to refresh the website examples and colours, then `make docs` to
 preview the site. See the [Makefile](Makefile) for other targets.
 
+### How the app fits together
+
+Qt widgets in `calculon/ui` draw the window and handle input. Controllers in
+`calculon/controllers` translate those actions into calls to services.
+`WorkspaceController.open` connects each workspace to its own session, sidebar
+and file sync service.
+
+For example, the sidebar tells `CreationService` when you select a sheet or
+directory. Selecting a heading leaves that choice alone. When you save a
+draft, `Workspace` uses the directory the draft remembers. `SheetStore` writes
+the file. The repositories in `calculon/repositories` handle other data,
+including draft text, tab layouts, preferences and exchange rates.
+
 ## Release
 
 Pushing a `vX.Y.Z` tag starts [Release builds](.github/workflows/build.yml).

@@ -1,5 +1,3 @@
-"""Sidebar tests."""
-
 from pathlib import Path
 
 import pytest
@@ -21,7 +19,7 @@ from calculon.ui.sidebar import (
     Sidebar,
 )
 
-ON, ABOVE, BELOW = 0, 1, 2  # where a drop lands next to its target
+ON, ABOVE, BELOW = 0, 1, 2
 
 
 @pytest.fixture
@@ -50,7 +48,6 @@ def rows(sidebar: Sidebar, kind: str, key: str) -> list[str]:
 
 
 def unwatch(sidebar: Sidebar) -> None:
-    """Windows can't move or remove a directory while it's watched."""
     sidebar.watcher.removePaths(sidebar.watcher.directories())
 
 
@@ -59,7 +56,6 @@ def test_drop_on_pinned_section_pins_sheet(sidebar: Sidebar, store: SheetStore) 
     sidebar._dropped((SHEET, "Food.txt"), (PINNED, "Rent.txt"), ABOVE)
     sidebar._dropped((SHEET, "Trip.txt"), (PINNED, "Rent.txt"), BELOW)
     assert store.meta["pinned"] == ["Food.txt", "Rent.txt", "Trip.txt"]
-    # moving a pin down past its own old place
     sidebar._dropped((PINNED, "Food.txt"), (PINNED, "Trip.txt"), BELOW)
     assert store.meta["pinned"] == ["Rent.txt", "Trip.txt", "Food.txt"]
     assert rows(sidebar, SECTION, PINNED) == ["Rent", "Trip", "Food"]
@@ -77,7 +73,7 @@ def test_drop_pin_on_directory_unpins_and_moves_it(move_sidebar: Sidebar) -> Non
     sidebar._dropped((PINNED, "Rent.txt"), (DIRECTORY, "Work"), ON)
     assert store.meta["pinned"] == []
     assert store.path("Work/Rent.txt").is_file()
-    sidebar._dropped((SHEET, "Work/Rent.txt"), None, ON)  # on empty space: back to the top
+    sidebar._dropped((SHEET, "Work/Rent.txt"), None, ON)
     assert store.path("Rent.txt").is_file()
 
 
@@ -174,7 +170,7 @@ def test_neighbor_of_last_directory_is_the_one_before_or_the_parent(
 def test_disk_change_reloads_pins(sidebar: Sidebar, store: SheetStore) -> None:
     changed: list[bool] = []
     sidebar.changed.connect(lambda: changed.append(True))
-    other = SheetStore(store.root)  # another window pins a sheet
+    other = SheetStore(store.root)
     other.pin("Rent.txt")
     sidebar._disk_changed()
     assert rows(sidebar, SECTION, PINNED) == ["Rent"]
@@ -183,11 +179,10 @@ def test_disk_change_reloads_pins(sidebar: Sidebar, store: SheetStore) -> None:
 
 @pytest.fixture
 def menu_texts(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    """Record each context menu's actions instead of showing it."""
     shown: list[list[str]] = []
 
     class RecordingMenu(QMenu):
-        def exec(self, *args) -> None:  # type: ignore[override]
+        def exec(self, *args) -> None:
             shown.append([a.text() for a in self.actions() if a.text()])
 
     monkeypatch.setattr(sidebar_module, "QMenu", RecordingMenu)
@@ -229,9 +224,11 @@ def test_context_menus_offer_actions_for_each_row(
     ]
 
 
-def test_pin_and_unpin_from_the_menu_rebuild_the_list(sidebar: Sidebar, store: SheetStore) -> None:
-    sidebar._pin("Trip.txt")
+def test_pin_and_unpin_rebuild_the_list(sidebar: Sidebar, store: SheetStore) -> None:
+    sidebar.tree.setCurrentItem(sidebar._find(SHEET, "Trip.txt"))
+    sidebar.pin_current()
     assert rows(sidebar, SECTION, PINNED) == ["Trip"]
-    sidebar._unpin("Trip.txt")
+    sidebar.tree.setCurrentItem(sidebar._find(PINNED, "Trip.txt"))
+    sidebar.pin_current()
     assert sidebar._find(SECTION, PINNED) is None
     assert store.meta["pinned"] == []

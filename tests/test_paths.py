@@ -1,6 +1,3 @@
-"""Where settings and data files go: config_dir() on new installs, the old places for
-users who already have settings there."""
-
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -56,7 +53,6 @@ def test_old_users_keep_their_settings_and_data(clean, home: Path) -> None:
     ],
 )
 def test_config_dir_matches_loka(app, monkeypatch, tmp_path, platform, env, base) -> None:
-    """Environment values are directories in tmp_path, so they are absolute on every OS."""
     monkeypatch.setattr(paths, "sys", SimpleNamespace(platform=platform))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.delenv("APPDATA", raising=False)
@@ -67,7 +63,6 @@ def test_config_dir_matches_loka(app, monkeypatch, tmp_path, platform, env, base
 
 
 def test_relative_xdg_config_home_is_ignored(app, monkeypatch) -> None:
-    """The XDG spec says to ignore a relative XDG_CONFIG_HOME, so Calculon uses ~/.config."""
     monkeypatch.setattr(paths, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setenv("XDG_CONFIG_HOME", "relative")
     assert paths.config_dir() == (
