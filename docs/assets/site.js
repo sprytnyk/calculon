@@ -1,5 +1,3 @@
-// Calculon's website: typing sheets, the right-click menu, download links.
-// The sheets and their answers come from sheets.js, made by scripts/build_site.py.
 (() => {
   "use strict";
 
@@ -54,9 +52,7 @@
   const remember = (key, value) => {
     try {
       localStorage.setItem(key, value);
-    } catch {
-      // private mode: the choice just isn't kept
-    }
+    } catch {}
   };
 
   function themes() {
@@ -89,7 +85,6 @@
     render();
   }
 
-  // pieces of a line, each with its colour class, cut at the misspelled word
   function pieces(line, miss) {
     const cuts = new Set([0, line.text.length]);
     for (const [a, b] of line.spans) cuts.add(a).add(b);
@@ -157,8 +152,6 @@
     box.style.minHeight = `${top + menu.offsetHeight + 16}px`;
   }
 
-  // a click on a sheet in the sidebar opens it, like in the app; directories, Help and Trash
-  // are only labels
   function heroWindow() {
     const win = document.querySelector("[data-hero]");
     if (!win) return;
@@ -183,7 +176,6 @@
     win.querySelector(".titlebar").append(picker);
     picker.addEventListener("change", () => open(picker.value));
 
-    // the status bar button hides and shows the sidebar, as in the app
     const toggle = el("button", "side-toggle");
     toggle.type = "button";
     toggle.title = DATA.ui.toggle_sidebar;
@@ -310,7 +302,7 @@
     open("hero", !calm);
   }
 
-  function system() {
+  function system(navigator) {
     const p = `${navigator.userAgentData?.platform || ""} ${navigator.platform || ""} ${navigator.userAgent}`;
     if (/android|iphone|ipad|ipod/i.test(p)) return "";
     if (/win/i.test(p)) return "windows";
@@ -323,9 +315,7 @@
     try {
       const kept = sessionStorage.getItem("release");
       if (kept) return JSON.parse(kept);
-    } catch {
-      // no session storage: ask GitHub
-    }
+    } catch {}
     const reply = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
       headers: { Accept: "application/vnd.github+json" },
     });
@@ -338,19 +328,11 @@
     };
     try {
       sessionStorage.setItem("release", JSON.stringify(kept));
-    } catch {
-      // fine, we'll ask again next time
-    }
+    } catch {}
     return kept;
   }
 
-  async function downloads() {
-    const os = system();
-    if (!os) return;
-    const buttons = document.querySelector(".downloads");
-    const all = buttons.querySelector("a");
-    all.className = "";
-    all.textContent = TEXT.all;
+  function packagesFor(os) {
     const platforms = {
       linux: [["_linux_x64.tar.gz", TEXT.linux]],
       windows: [["_windows_x64.zip", TEXT.windows]],
@@ -359,7 +341,21 @@
         ["_macos_x64.zip", TEXT.mac_x64],
       ],
     };
-    const links = platforms[os].map(([suffix, label]) => {
+    return platforms[os] || [];
+  }
+
+  function downloadUrl(files, suffix) {
+    const file = Object.keys(files).find(name => name.endsWith(suffix));
+    return file && files[file];
+  }
+
+  async function downloads(packages, loadRelease) {
+    if (!packages.length) return;
+    const buttons = document.querySelector(".downloads");
+    const all = buttons.querySelector("a");
+    all.className = "";
+    all.textContent = TEXT.all;
+    const links = packages.map(([suffix, label]) => {
       const link = el("a", "button primary", label);
       link.href = all.href;
       buttons.insertBefore(link, all);
@@ -367,13 +363,13 @@
     });
     let release;
     try {
-      release = await latestRelease();
+      release = await loadRelease();
     } catch {
-      return; // the buttons already point at the releases page
+      return;
     }
     for (const [suffix, link] of links) {
-      const file = Object.keys(release.files).find(name => name.endsWith(suffix));
-      if (file) link.href = release.files[file];
+      const url = downloadUrl(release.files, suffix);
+      if (url) link.href = url;
     }
     all.href = release.url;
     document.querySelector(".download-note").prepend(`${release.tag} · `);
@@ -387,6 +383,6 @@
     date.textContent = DATA.rates_date;
   }
   heroWindow();
-  downloads();
+  downloads(packagesFor(system(navigator)), latestRelease);
   themes();
 })();

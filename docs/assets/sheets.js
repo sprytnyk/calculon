@@ -1,4 +1,3 @@
-// Made by scripts/build_site.py from Calculon's engine. Don't edit by hand.
 window.CALCULON = {
  "en": {
   "rates_date": "10 November 2026",

@@ -1,15 +1,3 @@
-"""Make the generated parts of the website in docs/ from Calculon itself.
-
-- docs/assets/sheets.js: the example sheets, with the answers and colours that
-  Calculon's engine gives, and the window labels in English and Ukrainian.
-- docs/assets/theme.css: the Glacier theme's colours, for light and dark mode.
-- copies of the app icon, Fira Code and the Phosphor icons the page uses.
-
-Run `make site` (python -m scripts.build_site) after changing the engine, the examples
-or the Glacier theme.
-tests/test_site.py fails when these files are out of date.
-"""
-
 import json
 import shutil
 from dataclasses import fields
@@ -26,78 +14,79 @@ from calculon.ui.theme import GLACIER_DARK, GLACIER_LIGHT, Theme
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
-# "now" for the examples, so answers don't depend on the day the script runs
 NOW = datetime(2026, 11, 14, 10, 0)
 
+SPELLING_SHEET = (
+    "# Ремонт кухні\n"
+    "Плитка: 650 грн × 12\n"
+    "Шпаклівкаа: 4 × 380 грн\n"
+    "Робота 15,000 грн\n"
+    "Кухонні меблі 48,000 грн − 10%"
+)
 SHEETS = {
     "en": {
-        "hero": """# Weekend in Lviv
-Train: 2 × 850 UAH in EUR
-Hotel: 2 nights × 1,900 UAH in EUR
-Coffee and cake: 4 × 180 UAH in EUR
-Museum 2 × 250 UAH in EUR""",
-        "basics": """# Moving budget
-rent = $1,450
-deposit = rent × 2
-Movers: $380 for the truck + $45 tip
-Sofa $1,200 - 15%""",
-        "money": """# Shopping in London
-Jacket: £89 in USD
-Coffee £4.50 × 6 in EUR
-20% off $80
-Run: 10 km in miles
-Oven 180 °C in °F
-1.5 TB at 25 MB/s in hours""",
-        "dates": """# Portugal trip
-@from 2026-11-14
-Lisbon: 3 days
-Porto: 2 days
-@to 2026-11-18""",
-        "spelling": """# Ремонт кухні
-Плитка: 650 грн × 12
-Шпаклівкаа: 4 × 380 грн
-Робота 15,000 грн
-Кухонні меблі 48,000 грн − 10%""",
+        "hero": (
+            "# Weekend in Lviv\n"
+            "Train: 2 × 850 UAH in EUR\n"
+            "Hotel: 2 nights × 1,900 UAH in EUR\n"
+            "Coffee and cake: 4 × 180 UAH in EUR\n"
+            "Museum 2 × 250 UAH in EUR"
+        ),
+        "basics": (
+            "# Moving budget\n"
+            "rent = $1,450\n"
+            "deposit = rent × 2\n"
+            "Movers: $380 for the truck + $45 tip\n"
+            "Sofa $1,200 - 15%"
+        ),
+        "money": (
+            "# Shopping in London\n"
+            "Jacket: £89 in USD\n"
+            "Coffee £4.50 × 6 in EUR\n"
+            "20% off $80\n"
+            "Run: 10 km in miles\n"
+            "Oven 180 °C in °F\n"
+            "1.5 TB at 25 MB/s in hours"
+        ),
+        "dates": (
+            "# Portugal trip\n@from 2026-11-14\nLisbon: 3 days\nPorto: 2 days\n@to 2026-11-18"
+        ),
+        "spelling": SPELLING_SHEET,
     },
     "uk": {
-        "hero": """# Вихідні у Львові
-Потяг: 2 × 850 грн у EUR
-Готель: 2 × 1,900 грн у EUR
-Кава з тістечком: 4 × 180 грн у EUR
-Музей 2 × 250 грн у EUR""",
-        "basics": """# Переїзд
-оренда = 1,450 $
-застава = оренда × 2
-Вантажники: 380 $ за машину + 45 $ на чай
-Диван 1,200 $ − 15%""",
-        "money": """# Покупки в Лондоні
-Куртка: 89 £ у USD
-Кава 4.50 £ × 6 у EUR
-20% знижки від 80 $
-Пробіжка: 10 км у милях
-Духовка 180 °C у °F
-1.5 ТБ при 25 МБ/с у годинах""",
-        "dates": """# Поїздка до Португалії
-@від 2026-11-14
-Лісабон: 3 дні
-Порту: 2 дні
-@до 2026-11-18""",
-        "spelling": """# Ремонт кухні
-Плитка: 650 грн × 12
-Шпаклівкаа: 4 × 380 грн
-Робота 15,000 грн
-Кухонні меблі 48,000 грн − 10%""",
+        "hero": (
+            "# Вихідні у Львові\n"
+            "Потяг: 2 × 850 грн у EUR\n"
+            "Готель: 2 × 1,900 грн у EUR\n"
+            "Кава з тістечком: 4 × 180 грн у EUR\n"
+            "Музей 2 × 250 грн у EUR"
+        ),
+        "basics": (
+            "# Переїзд\n"
+            "оренда = 1,450 $\n"
+            "застава = оренда × 2\n"
+            "Вантажники: 380 $ за машину + 45 $ на чай\n"
+            "Диван 1,200 $ − 15%"
+        ),
+        "money": (
+            "# Покупки в Лондоні\n"
+            "Куртка: 89 £ у USD\n"
+            "Кава 4.50 £ × 6 у EUR\n"
+            "20% знижки від 80 $\n"
+            "Пробіжка: 10 км у милях\n"
+            "Духовка 180 °C у °F\n"
+            "1.5 ТБ при 25 МБ/с у годинах"
+        ),
+        "dates": (
+            "# Поїздка до Португалії\n@від 2026-11-14\nЛісабон: 3 дні\nПорту: 2 дні\n@до 2026-11-18"
+        ),
+        "spelling": SPELLING_SHEET,
     },
 }
-# The misspelled word in the spelling sheet, and what Hunspell's uk_UA dictionary
-# suggests for it. Browsers have no Hunspell, so this is written down here.
 MISSPELLED = "Шпаклівкаа"
 SUGGESTIONS = ["Шпаклівка", "Шпаклівкам", "Шпаклівках", "Шпаклівка а", "Шпаківка"]
-# the sidebar of the window at the top of the page: (directory, [sheets]), then loose sheets.
-# The Examples section shows basics, money and dates, so the sidebar leaves them out
 SIDEBAR = [("trips", ["hero"]), ("home", ["spelling"])]
 DIRECTORIES = {"en": {"trips": "Trips", "home": "Home"}, "uk": {"trips": "Подорожі", "home": "Дім"}}
-# right-click menu: Edit menu items, their shortcuts and icons, as in the app
 MENU = [
     [("undo", "Ctrl+Z", "undo"), ("redo", "Ctrl+Shift+Z", "redo")],
     [
@@ -112,11 +101,22 @@ MENU = [
         ("insert_reference", "Ctrl+L", "insert_reference"),
     ],
 ]
-# icons the page shows, besides the menu's
 PAGE_ICONS = [
-    "sheet", "directory", "help", "trash", "spell_add", "spell_ignore",
-    "colours", "rates", "open_directory", "language", "numbers", "shortcuts", "pin", "sidebar",
-]  # fmt: skip
+    "sheet",
+    "directory",
+    "help",
+    "trash",
+    "spell_add",
+    "spell_ignore",
+    "colours",
+    "rates",
+    "open_directory",
+    "language",
+    "numbers",
+    "shortcuts",
+    "pin",
+    "sidebar",
+]
 COPIES = {
     "assets/icon.png": "icon.png",
     "assets/fonts/FiraCode-Regular.ttf": "fonts/FiraCode-Regular.ttf",
@@ -153,8 +153,6 @@ def sheet(text: str, lang: str, table: RateTable) -> dict[str, Any]:
                 "total": line.is_total,
             }
         )
-    # the status bar while the hero sheet types itself: the total of the lines so far,
-    # as the app shows it after each line
     rows = text.splitlines()
     for n, line in enumerate(lines):
         part = evaluate_sheet("\n".join(rows[: n + 1]), table, config, opts)
@@ -216,10 +214,8 @@ def theme_css() -> str:
 
     dark = colours(GLACIER_DARK)
     lines = [
-        "/* Made by scripts/build_site.py from Calculon's Glacier theme. Don't edit by hand. */",
         ":root {",
         "  color-scheme: light dark;",
-        "  /* The active palette uses var() fallbacks. The other palette adds whitespace. */",
         "  --light-palette: initial;",
         "  --dark-palette: ;",
     ]
@@ -253,10 +249,7 @@ def theme_css() -> str:
 def build() -> dict[Path, str]:
     table = rates()
     data = {lang: page_data(lang, table) for lang in SHEETS}
-    js = (
-        "// Made by scripts/build_site.py from Calculon's engine. Don't edit by hand.\n"
-        f"window.CALCULON = {json.dumps(data, ensure_ascii=False, indent=1)};\n"
-    )
+    js = f"window.CALCULON = {json.dumps(data, ensure_ascii=False, indent=1)};\n"
     return {DOCS / "assets" / "sheets.js": js, DOCS / "assets" / "theme.css": theme_css()}
 
 
@@ -270,7 +263,6 @@ def main() -> None:
         target = DOCS / "assets" / dst
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.suffix == ".svg":
-            # Phosphor's files end without a newline; add one so pre-commit leaves them be
             target.write_text((ROOT / src).read_text(encoding="utf-8").rstrip("\n") + "\n")
         else:
             shutil.copyfile(ROOT / src, target)

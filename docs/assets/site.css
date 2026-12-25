@@ -116,7 +116,6 @@ figcaption { text-align: center; text-wrap: balance; }
 
 figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw, 56px) auto 0; }
 .titlebar select { display: none; }
-/* The app window */
 .window {
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -136,7 +135,6 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
   font-size: 13px;
   color: var(--muted);
 }
-/* window buttons on the right, as on most Linux desktops: minimise, maximise, close */
 .titlebar .dots {
   position: absolute;
   right: 12px;
@@ -210,7 +208,6 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
 .side .row.child {
   padding-left: 20px;
 }
-/* sheets open on a click; directories, Help and Trash are plain labels */
 .side button.row {
   width: 100%;
   border: 0;
@@ -286,7 +283,6 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
 }
 .tab-close:hover { background: var(--border); }
 .tab:only-child .tab-close { display: none; }
-/* as in the app: the total in the middle, in the answers' colour */
 .statusbar {
   display: flex;
   justify-content: center;
@@ -299,7 +295,6 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
   white-space: nowrap;
   overflow: hidden;
 }
-/* position: absolute takes the sidebar button out of the flex row, so the total stays in the middle */
 .statusbar {
   position: relative;
 }
@@ -331,7 +326,6 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
   color: var(--result);
   font-weight: 600;
 }
-/* keeps the bar one line high while the total is still empty */
 .statusbar .total::after {
   content: "\200b";
 }
@@ -359,7 +353,6 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
   }
 }
 
-/* A sheet: line numbers, the text, and the answers column */
 .sheet {
   position: relative;
   padding: 12px 0;
@@ -451,7 +444,6 @@ figure { container-type: inline-size; max-width: 1088px; margin: clamp(32px, 4vw
   .line .ans { padding-inline: 4px; }
 }
 
-/* The right-click menu over the misspelled word in the kitchen sheet */
 .ctxmenu {
   position: absolute;
   z-index: 2;

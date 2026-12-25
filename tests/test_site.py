@@ -1,5 +1,3 @@
-"""The website in docs/ shows answers from Calculon's engine; they must still be right."""
-
 from calculon.paths import ARROWS
 from scripts import build_site
 from scripts.build_site import build
@@ -28,7 +26,6 @@ def test_english_rates_date_does_not_depend_on_system_locale(monkeypatch) -> Non
 
 
 def test_arrow_files_are_up_to_date() -> None:
-    """The stylesheet points at these files, so each theme colour needs its own."""
     files = build_arrows()
     for path, data in files.items():
         assert path.is_file() and path.read_bytes() == data, (

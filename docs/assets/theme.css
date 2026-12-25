@@ -1,7 +1,5 @@
-/* Made by scripts/build_site.py from Calculon's Glacier theme. Don't edit by hand. */
 :root {
   color-scheme: light dark;
-  /* The active palette uses var() fallbacks. The other palette adds whitespace. */
   --light-palette: initial;
   --dark-palette: ;
   --bg: var(--light-palette, #f8fafc) var(--dark-palette, #0f172a);
