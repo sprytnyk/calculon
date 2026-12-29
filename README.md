@@ -1,11 +1,24 @@
-# Calculon
+<p align="center">
+  <img src="docs/assets/icon.png" width="82" height="82" alt="">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/wordmark-dark.svg">
+    <img src="docs/wordmark.svg" height="82" alt="Calculon">
+  </picture>
+</p>
 
-[![Latest release](https://img.shields.io/github/v/release/sprytnyk/calculon?label=release)](https://github.com/sprytnyk/calculon/releases/latest)
-[![Platforms: Linux, Windows, and macOS](https://img.shields.io/badge/platform-Linux%2C_Windows%2C_macOS-blue)](#install)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-![Made in Ukraine](https://img.shields.io/badge/made_in-Ukraine-ffd700.svg?labelColor=0057b7)
-[![Linux test coverage](https://codecov.io/gh/sprytnyk/calculon/branch/main/graph/badge.svg)](https://codecov.io/gh/sprytnyk/calculon)
-![AI-assisted](https://img.shields.io/badge/AI-assisted-orange)
+<h1 align="center">Do the math right in your notes</h1>
+
+<p align="center">
+  <a href="https://github.com/sprytnyk/calculon/releases/latest"><img src="https://img.shields.io/github/v/release/sprytnyk/calculon?label=release&amp;color=007ec6" alt="Latest release"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/platforms-Linux_%7C_macOS_%7C_Windows-6a737d" alt="Platforms: Linux, macOS, Windows"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6a737d" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/AI-assisted-8250df" alt="AI-assisted">
+  <img src="https://img.shields.io/badge/made_in-Ukraine-ffd700.svg?labelColor=0057b7" alt="Made in Ukraine">
+  <br>
+  <a href="https://github.com/sprytnyk/calculon/actions/workflows/coverage.yml"><img src="https://img.shields.io/github/actions/workflow/status/sprytnyk/calculon/coverage.yml?branch=main&amp;label=tests" alt="Test status"></a>
+  <a href="https://github.com/sprytnyk/calculon/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/sprytnyk/calculon/build.yml?event=push&amp;label=release%20builds" alt="Release build status"></a>
+  <a href="https://codecov.io/gh/sprytnyk/calculon"><img src="https://codecov.io/gh/sprytnyk/calculon/branch/main/graph/badge.svg" alt="Linux test coverage"></a>
+</p>
 
 Calculon is a notepad that calculates as you type.
 Type `20% off $80` and Calculon puts `$64.00` beside the line.
