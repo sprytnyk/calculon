@@ -37,8 +37,7 @@ You can mix English and Ukrainian on the same sheet.
 
 Download the archive for your system from the
 [latest release](https://github.com/sprytnyk/calculon/releases/latest).
-In the table, `X.Y.Z` stands for the version number. Unpack the whole archive.
-On Linux and Windows, keep `_internal` beside the executable.
+In the table, `X.Y.Z` stands for the version number.
 
 | System | Archive | After unpacking |
 | --- | --- | --- |
@@ -47,14 +46,26 @@ On Linux and Windows, keep `_internal` beside the executable.
 | macOS, Apple silicon | `calculon_X.Y.Z_macos_arm64.zip` | Drag `Calculon.app` to Applications |
 | macOS, Intel | `calculon_X.Y.Z_macos_x64.zip` | Drag `Calculon.app` to Applications |
 
-Save `SHA256SUMS` and `SHA256SUMS.asc` from the same release beside the archive.
-With the public signing key in your GPG keyring, verify the download there.
+<details>
+<summary>Verify a download</summary>
+
+Save `SHA256SUMS` and `SHA256SUMS.asc` from the same release beside the
+archive. With the signing key in your GnuPG keyring, run this command in
+that directory using GNU `sha256sum`.
 
 ```sh
 gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS
 ```
 
+</details>
+
+Unpack the whole archive. On Linux and Windows, keep `_internal` beside the executable.
+
 Windows SmartScreen may warn you because the executable has no publisher signature.
+If you trust the download, click **More info**, then **Run anyway**.
+If Windows Security blocks saving in Documents, choose a different sheets
+directory or allow Calculon through Controlled folder access.
+
 Apple hasn't notarized the Mac app. If macOS can't verify the developer on first
 launch and you trust your download, open Privacy & Security in System Settings
 and click **Open Anyway**.
@@ -132,9 +143,6 @@ It keeps pins and sort order in `.calculon.json` and deleted sheets in `.trash/`
 If another program changes a sheet or an external file while you edit it,
 choose **Save a copy** to keep both versions. You can also reload the file
 to discard your edits or overwrite the file with your changes.
-
-If Windows blocks saving in Documents, allow Calculon in Windows Security
-or choose another directory.
 
 ## Exchange rates
 
