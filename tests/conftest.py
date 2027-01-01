@@ -7,6 +7,7 @@ import pytest
 if TYPE_CHECKING:
     from PySide6.QtCore import QSettings
 
+    from calculon.repositories.settings import SettingsRepository
     from calculon.services.settings import Settings
     from calculon.ui.main_window import MainWindow
 
@@ -65,8 +66,15 @@ def open_window(window_settings):
 
     opened: list[MainWindow] = []
 
-    def start(settings: Settings | None = None, *, show: bool = True) -> MainWindow:
-        w = MainWindow(settings, fetch_rates=lambda url, done: done(None, ""))
+    def start(
+        settings: Settings | None = None,
+        *,
+        show: bool = True,
+        window_settings: SettingsRepository | None = None,
+    ) -> MainWindow:
+        w = MainWindow(
+            settings, window_settings=window_settings, fetch_rates=lambda url, done: done(None, "")
+        )
         opened.append(w)
         if show:
             w.show()

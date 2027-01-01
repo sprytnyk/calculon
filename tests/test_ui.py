@@ -1601,6 +1601,13 @@ def test_window_owns_its_default_settings_store(open_window) -> None:
     assert window.window_settings.store.parent() is window
 
 
+def test_window_leaves_supplied_settings_with_the_caller(open_window, window_settings) -> None:
+    repository = SettingsRepository(window_settings)
+    window = open_window(show=False, window_settings=repository)
+    assert window.window_settings is repository
+    assert window_settings.parent() is None
+
+
 def test_a_freed_sidebar_leaves_no_timer_behind(app, tmp_path, monkeypatch) -> None:
     errors: list[BaseException] = []
     monkeypatch.setattr(sys, "excepthook", lambda _type, error, _tb: errors.append(error))
