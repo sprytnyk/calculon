@@ -1,4 +1,4 @@
-from .classification import Config
+from .context import Config
 from .currency import RatesError, RateTable
 from .format import FormatOptions, format_value
 from .sheet import LineResult, SheetResult, evaluate_sheet

@@ -9,13 +9,9 @@ from .classification import (
     SYMBOL_OPERATORS,
     VALUE_KEYWORDS,
     VALUE_KINDS,
-    Config,
-    Context,
-    Item,
-    ParseError,
     classify,
-    var_key,
 )
+from .context import Config, Context, Item, var_key
 from .currency import RateTable
 from .diagnostics import Diagnostic, DiagnosticError
 from .format import FormatOptions, format_value
@@ -305,12 +301,7 @@ def _evaluate_line(
     if DIVIDER_RE.match(line):
         res.kind = "divider"
         res.spans = [(0, len(raw), "comment")]
-        ctx.block = []
-        ctx.tags = {}
-        ctx.variables = {}
-        ctx.invalid_variables.clear()
-        ctx.var_names = {}
-        ctx.custom_units = set()
+        ctx.reset_section()
         return res
     offset = 0
     m = LIST_MARK_RE.match(line)
@@ -411,20 +402,12 @@ def _evaluate_items(
         meaningful.insert(0, _prev_item(meaningful[0]))
     try:
         if var_name and op in ("+=", "-="):
-            key = var_key(var_name)
-            if key in ctx.invalid_variables:
-                raise CalcError("{0} has no value", ctx.var_names.get(key, var_name))
-            if key not in ctx.variables:
-                raise ParseError("{0} is not defined", var_name)
-            current = ctx.variables[key]
-            value = add(
-                current,
-                evaluate_tokens(meaningful, ctx, plain, skipped),
-                ctx.rates,
-                1 if op == "+=" else -1,
-            )
+            current = ctx.read_var(var_key(var_name), var_name)
         else:
-            value = evaluate_tokens(meaningful, ctx, plain, skipped)
+            current = None
+        value = evaluate_tokens(meaningful, ctx, plain, skipped)
+        if current is not None:
+            value = add(current, value, ctx.rates, 1 if op == "+=" else -1)
         if continued and all(id(it) in skipped for it in meaningful[1:]):
             res.kind = "text"
             return

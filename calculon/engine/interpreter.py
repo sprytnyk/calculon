@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date, datetime, timedelta, tzinfo
 from decimal import Decimal
@@ -13,6 +13,7 @@ from .classification import (
     CONVERT_WORDS,
     DATE_RANGE_SEPARATORS,
     DIV_OPS,
+    FORMAT_TARGETS,
     LIST_SEPARATORS,
     MATH_OPERATORS,
     MUL_OPS,
@@ -21,22 +22,20 @@ from .classification import (
     SYMBOL_OPERATORS,
     WEEKDAYS,
     WORD_SCALES,
-    Context,
-    Item,
-    ParseError,
-    QuestionOperandError,
 )
 from .classification import FUNCTIONS as FUNCTIONS
 from .classification import KEYWORDS as KEYWORDS
 from .classification import VALUE_KEYWORDS as VALUE_KEYWORDS
 from .classification import VALUE_KINDS as VALUE_KINDS
-from .classification import Config as Config
 from .classification import classify as classify
-from .classification import var_key as var_key
+from .context import Config as Config
+from .context import Context, Item, ParseError, QuestionOperandError
+from .context import var_key as var_key
 from .currency import KNOWN_CODES, RateTable
 from .lexer import GENERAL_SCALES, SCALES, Tok, tokenize
 from .months import MONTHS
 from .operations import _apply_fn, _apply_format, _custom_rate, _rebase_rate, _round, aggregate
+from .questions import PATTERNS
 from .values import (
     ONE,
     CalcError,
@@ -76,11 +75,6 @@ class Parser:
         value = self.ctx.line_values[i]
         assert value is not None
         return value
-
-    def read_var(self, key: str) -> Value:
-        if key in self.ctx.invalid_variables:
-            raise CalcError("{0} has no value", self.ctx.var_names.get(key, key))
-        return self.ctx.variables[key]
 
     def rewind(self, pos: int) -> None:
         self.pos = pos
@@ -167,139 +161,117 @@ class Parser:
         return left
 
     def infix(self, left: Value, it: Item, min_bp: int, stops: frozenset[str]) -> Value | None:
-        key = it.key
-        kind = it.kind
-        r = self.rates
-        if kind in ("kw", "op"):
-            if key in ("^", "**") or (key == "to" and self.at("the", offset=1)):
-                if min_bp > 30:
-                    return None
-                self.pos += 1
-                if key == "to":
-                    self.expect("the")
-                    self.expect("power")
-                    self.expect("of")
-                right = self.expr(30, stops)
-                return power(left, right)
-            if key in CONVERT_WORDS or key == "cast":
-                if min_bp > 5:
-                    return None
-                self.pos += 1
-                return self.conversion(left, key, stops)
-            if key in ("for", "at", "@"):
-                if min_bp > 8:
-                    return None
-                self.pos += 1
-                right = self.expr(9, stops)
-                return self.rate_apply(left, right, key)
-            if key in ADD_OPS:
-                if min_bp > 10:
-                    return None
-                self.pos += 1
-                right = self.expr(11, stops)
-                return add(left, right, r, ADD_OPS[key])
-            if key in MUL_OPS or key in DIV_OPS or key in ("multiplied", "divided", "mod", "per"):
-                if min_bp > 20:
-                    return None
-                self.pos += 1
-                if key in ("multiplied", "divided"):
-                    self.expect("by")
-                if key == "per":
-                    unit = self.unit_expr()
-                    if unit is None:
-                        raise ParseError("per what")
-                    return div(left, Q(ONE, unit), r)
-                if key in DIV_OPS and not isinstance(left, DateVal):
-                    unit = self.unit_expr(allow_currency_code=True)
-                    if unit is not None and not self._starts_value():
-                        return div(left, Q(ONE, unit), r)
-                right = self.expr(21, stops)
-                if key == "mod":
-                    return modulo(left, right, r)
-                if key in MUL_OPS or key == "multiplied":
-                    return mul(left, self._money_rate(right), r)
-                return div(left, right, r)
-            if key == "%" and self._percent_is_mod():
-                if min_bp > 20:
-                    return None
-                self.pos += 1
-                return modulo(left, self.expr(21, stops), r)
-            if key in ("a", "an") and isinstance(left, Q):
-                if min_bp > 20:
-                    return None
-                self.pos += 1
-                unit = self.unit_expr()
-                if unit is None:
-                    raise ParseError("a what")
-                return div(left, Q(ONE, unit), r)
-            if key == "of":
-                if min_bp > 20:
-                    return None
-                self.pos += 1
-                right = self.expr(21, stops)
-                return mul(left, right, r)
-            if key in ("on", "off"):
-                if min_bp > 20 or not (isinstance(left, Q) and left.pct):
-                    return None
-                self.pos += 1
-                right = self.expr(21, stops)
-                return add(right, left, r, 1 if key == "on" else -1)
-            if key == "(":
-                if min_bp > 20:
-                    return None
-                return mul(left, self.expr(21, stops), r)
-            if key in ("squared", "cubed"):
-                self.pos += 1
-                return power(left, Q(Decimal(2 if key == "squared" else 3)))
-            if key == "!" and isinstance(left, Q):
-                self.pos += 1
-                return _apply_fn("fact", left)
-            if key == "ago":
-                self.pos += 1
-                return add(self.now_val(), left, r, -1)
-            if key in ("after", "before") and isinstance(left, Q):
-                self.pos += 1
-                base = self.expr(6, stops)
-                if not isinstance(base, DateVal):
-                    raise ParseError("after what")
-                return add(base, left, r, 1 if key == "after" else -1)
-            if key == "from" and isinstance(left, Q):
-                self.pos += 1
-                if self.take("now"):
-                    return add(self.now_val(), left, r)
-                base = self.expr(6, stops)
-                if not isinstance(base, DateVal):
-                    raise ParseError("from what")
-                return add(base, left, r)
-            if key == "through" and isinstance(left, DateVal):
-                self.pos += 1
-                end = self.expr(6, stops)
-                if not isinstance(end, DateVal):
-                    raise ParseError("through what")
-                return date_diff(left, DateVal(end.dt + timedelta(days=1), end.has_date))
-            if key in WORD_SCALES and isinstance(left, Q):
-                self.pos += 1
-                return replace(left, mag=left.mag * WORD_SCALES[key])
-            return None
-        if kind == "num" and isinstance(left, Q) and left.units:
-            save = self.pos
+        if it.kind == "num" and isinstance(left, Q) and left.units:
             try:
                 right = self.prefix(stops)
             except ParseError:
-                self.rewind(save)
                 return None
             if (
                 isinstance(right, Q)
                 and right.units
                 and U.dims_of(right.units) == U.dims_of(left.units)
             ):
-                return add(left, right, r)
-            self.rewind(save)
+                return add(left, right, self.rates)
             return None
-        if kind == "city" and isinstance(left, DateVal):
+        if it.kind == "city" and isinstance(left, DateVal):
             self.pos += 1
             return DateVal(left.dt.replace(tzinfo=_city_zone(it)), left.has_date, left.has_time)
-        return None
+        if it.kind not in ("kw", "op"):
+            return None
+        key = it.key
+        rates = self.rates
+        if key in ("^", "**") or (key == "to" and self.at("the", offset=1)):
+            if min_bp > 30:
+                return None
+            self.pos += 1
+            if key == "to":
+                self.expect("the")
+                self.expect("power")
+                self.expect("of")
+            right = self.expr(30, stops)
+            return power(left, right)
+        if key in CONVERT_WORDS or key == "cast":
+            if min_bp > 5:
+                return None
+            self.pos += 1
+            return self.conversion(left, key, stops)
+        if key in ("for", "at", "@"):
+            if min_bp > 8:
+                return None
+            self.pos += 1
+            right = self.expr(9, stops)
+            return self.rate_apply(left, right, key)
+        if key in ADD_OPS:
+            if min_bp > 10:
+                return None
+            self.pos += 1
+            right = self.expr(11, stops)
+            return add(left, right, rates, ADD_OPS[key])
+        if key in ("squared", "cubed"):
+            self.pos += 1
+            return power(left, Q(Decimal(2 if key == "squared" else 3)))
+        if key == "!" and isinstance(left, Q):
+            self.pos += 1
+            return _apply_fn("fact", left)
+        if key == "ago":
+            self.pos += 1
+            return add(self.now_val(), left, rates, -1)
+        if key in ("after", "before") and isinstance(left, Q):
+            self.pos += 1
+            base = self.expr(6, stops)
+            if not isinstance(base, DateVal):
+                raise ParseError("after what")
+            return add(base, left, rates, 1 if key == "after" else -1)
+        if key == "from" and isinstance(left, Q):
+            self.pos += 1
+            if self.take("now"):
+                return add(self.now_val(), left, rates)
+            base = self.expr(6, stops)
+            if not isinstance(base, DateVal):
+                raise ParseError("from what")
+            return add(base, left, rates)
+        if key == "through" and isinstance(left, DateVal):
+            self.pos += 1
+            end = self.expr(6, stops)
+            if not isinstance(end, DateVal):
+                raise ParseError("through what")
+            return date_diff(left, DateVal(end.dt + timedelta(days=1), end.has_date))
+        if key in WORD_SCALES and isinstance(left, Q):
+            self.pos += 1
+            return replace(left, mag=left.mag * WORD_SCALES[key])
+        if min_bp > 20:
+            return None
+        if key == "(":
+            return mul(left, self.expr(21, stops), rates)
+        if key == "per" or (key in ("a", "an") and isinstance(left, Q)):
+            self.pos += 1
+            unit = self.unit_expr()
+            if unit is None:
+                raise ParseError("per what" if key == "per" else "a what")
+            return div(left, Q(ONE, unit), rates)
+        if key in ("on", "off") and isinstance(left, Q) and left.pct:
+            self.pos += 1
+            right = self.expr(21, stops)
+            return add(right, left, rates, 1 if key == "on" else -1)
+        if key == "of":
+            self.pos += 1
+            return mul(left, self.expr(21, stops), rates)
+        if key == "mod" or (key == "%" and self._percent_is_mod()):
+            self.pos += 1
+            return modulo(left, self.expr(21, stops), rates)
+        if key not in MUL_OPS and key not in DIV_OPS and key not in ("multiplied", "divided"):
+            return None
+        self.pos += 1
+        if key in ("multiplied", "divided"):
+            self.expect("by")
+        if key in DIV_OPS and not isinstance(left, DateVal):
+            unit = self.unit_expr(allow_currency_code=True)
+            if unit is not None and not self._starts_value():
+                return div(left, Q(ONE, unit), rates)
+        right = self.expr(21, stops)
+        if key in MUL_OPS or key == "multiplied":
+            return mul(left, self._money_rate(right), rates)
+        return div(left, right, rates)
 
     def _starts_value(self) -> bool:
         it = self.peek()
@@ -341,7 +313,7 @@ class Parser:
             return self.money()
         if kind == "var":
             self.pos += 1
-            return self.postfix(self.read_var(key))
+            return self.postfix(self.ctx.read_var(key))
         if kind == "const":
             self.pos += 1
             return self.postfix(Q(CONSTANTS[key]))
@@ -512,7 +484,7 @@ class Parser:
             raise ParseError("expected a number")
         if it.kind == "num":
             q = self.number()
-            if not isinstance(q, Q) or q.units:
+            if q.units:
                 raise ParseError("expected a number")
             nxt = self.peek()
             if nxt is not None and nxt.kind == "kw" and nxt.key in WORD_SCALES:
@@ -521,7 +493,7 @@ class Parser:
             return q
         if it.kind == "var":
             self.pos += 1
-            v = self.read_var(it.key)
+            v = self.ctx.read_var(it.key)
             if isinstance(v, Q) and v.unitless and not v.pct:
                 return v
         if it.kind == "op" and it.key == "(":
@@ -539,11 +511,10 @@ class Parser:
             it = self.peek()
             if it is None:
                 break
-            if it.kind == "op" and it.key == "%" and not value.pct and not self._percent_is_mod():
-                self.pos += 1
-                value = Q(value.mag / 100, pct=True)
-                continue
-            if it.kind == "kw" and it.key == "percent" and not value.pct:
+            if not value.pct and (
+                (it.kind == "op" and it.key == "%" and not self._percent_is_mod())
+                or (it.kind == "kw" and it.key == "percent")
+            ):
                 self.pos += 1
                 value = Q(value.mag / 100, pct=True)
                 continue
@@ -552,7 +523,7 @@ class Parser:
                 value = replace(value, mag=value.mag * WORD_SCALES[it.key])
                 continue
             if value.unitless and not value.pct and it.kind in ("unit", "cur", "kw"):
-                unit = self.unit_expr(allow_currency_code=True, attach=True)
+                unit = self.unit_expr(allow_currency_code=True)
                 if unit is not None:
                     value = Q(value.mag, unit, fmt=None)
                     continue
@@ -583,24 +554,20 @@ class Parser:
         h, m, s = it.tok.value
         return DateVal(value.dt.replace(hour=h, minute=m, second=s), True, True)
 
-    def unit_expr(self, allow_currency_code: bool = False, attach: bool = False) -> U.Units | None:
-        save = self.pos
-        units: list[tuple[str, int]] = []
-        first = self._unit_atom(allow_currency_code or attach)
-        if first is None:
-            self.rewind(save)
+    def unit_expr(self, allow_currency_code: bool = False) -> U.Units | None:
+        units = self._unit_atom(allow_currency_code)
+        if units is None:
             return None
-        units.extend(first)
         while True:
             it = self.peek()
             if it is None:
                 break
             if (it.kind, it.key) in (("op", "/"), ("kw", "per")):
-                save2 = self.pos
+                save = self.pos
                 self.pos += 1
                 atom = self._unit_atom(True)
                 if atom is None:
-                    self.rewind(save2)
+                    self.rewind(save)
                     break
                 units.extend((a, -p) for a, p in atom)
                 continue
@@ -755,7 +722,6 @@ class Parser:
         return product
 
     def conversion(self, left: Value, word: str, stops: frozenset[str]) -> Value:
-        r = self.rates
         if word == "cast":
             unit = self.unit_expr(allow_currency_code=True)
             if unit is None or not isinstance(left, Q):
@@ -791,7 +757,7 @@ class Parser:
             unit = self.unit_expr(allow_currency_code=True)
             if unit is None or not isinstance(left, Q):
                 raise ParseError("per what")
-            return _rebase_rate(left, unit, r)
+            return _rebase_rate(left, unit, self.rates)
         unit = self.unit_expr(allow_currency_code=True)
         if unit is not None:
             if isinstance(left, DateVal):
@@ -822,203 +788,10 @@ class Parser:
         if key in ("a", "an") and self.at("%", offset=1):
             self.pos += 2
             return "pct"
-        mapping = {
-            "percent": "pct",
-            "percentage": "pct",
-            "fraction": "fraction",
-            "multiplier": "x",
-            "x": "x",
-            "sci": "sci",
-            "scientific": "sci",
-            "hex": "hex",
-            "hexadecimal": "hex",
-            "binary": "bin",
-            "bin": "bin",
-            "octal": "oct",
-            "oct": "oct",
-            "decimal": "dec",
-            "dec": "dec",
-        }
-        if key in mapping:
+        target = FORMAT_TARGETS.get(key)
+        if target is not None:
             self.pos += 1
-            return mapping[key]
-        return None
-
-
-type _QuestionOperand = Value | CalcError
-
-
-def _hole(p: Parser, *stop: str) -> _QuestionOperand:
-    try:
-        return p.expr(0, frozenset(stop))
-    except CalcError as exc:
-        if p.done() or p.at(*stop):
-            return exc
-        raise QuestionOperandError(exc.diagnostic.template, *exc.diagnostic.args) from exc
-
-
-def _q(v: _QuestionOperand) -> Q:
-    if isinstance(v, CalcError):
-        raise v
-    if not isinstance(v, Q):
-        raise ParseError("number expected")
-    return v
-
-
-def _pct_of(v: _QuestionOperand) -> Decimal:
-    q = _q(v)
-    if q.pct or q.unitless:
-        return q.mag
-    raise ParseError("percent expected")
-
-
-def _ratio(a: _QuestionOperand, b: _QuestionOperand, rates: RateTable) -> Decimal:
-    qa, qb = _q(a), _q(b)
-    if qa.units and qb.units and qa.units != qb.units:
-        qa = convert(qa, qb.units, rates)
-    if qb.mag == 0:
-        raise CalcError("division by zero")
-    return qa.mag / qb.mag
-
-
-def _pat_change(p: Parser) -> Value | None:
-    a = _hole(p, "to")
-    p.expect("to")
-    b = _hole(p, "is", "as")
-    if p.take("is"):
-        p.expect("what")
-    else:
-        p.expect("as")
-    percent = p.take("%", "percent")
-    if not (percent or p.take("x", "multiplier")) or not p.done():
-        return None
-    r = _ratio(b, a, p.rates)
-    return Q(r - 1, pct=True) if percent else Q(r, fmt="x")
-
-
-def _take_relation(p: Parser) -> str | None:
-    word = p.peek()
-    if word is None or word.key not in ("of", "on", "off"):
-        return None
-    p.pos += 1
-    return word.key
-
-
-def _relative_amount(p: Parser, value: _QuestionOperand) -> Decimal | None:
-    relation = _take_relation(p)
-    if relation is None:
-        return None
-    ratio = _ratio(value, _hole(p), p.rates)
-    return {"of": ratio, "on": ratio - 1, "off": 1 - ratio}[relation]
-
-
-def _pat_what_pct(p: Parser) -> Value | None:
-    value = _hole(p, "is")
-    p.expect("is")
-    p.expect("what")
-    p.expect("%", "percent")
-    if p.done():
-        return Q(_q(value).mag, pct=True)
-    amount = _relative_amount(p, value)
-    return Q(amount, pct=True) if amount is not None else None
-
-
-def _pat_as_pct_of(p: Parser) -> Value | None:
-    value = _hole(p, "as")
-    p.expect("as")
-    p.take("a")
-    percent = p.take("%", "percent")
-    if not percent and not p.take("x", "multiplier"):
-        return None
-    amount = _relative_amount(p, value)
-    if amount is None:
-        return None
-    return Q(amount, pct=True) if percent else Q(amount, fmt="x")
-
-
-def _pat_of_what(p: Parser) -> Value | None:
-    a = _hole(p, "is")
-    p.expect("is")
-    pct = _hole(p, "of", "on", "off")
-    relation = _take_relation(p)
-    if relation is None:
-        return None
-    p.expect("what")
-    f = _pct_of(pct)
-    qa = _q(a)
-    base = {"of": f, "on": 1 + f, "off": 1 - f}[relation]
-    if base == 0:
-        raise CalcError("division by zero")
-    return Q(qa.mag / base, qa.units)
-
-
-def _pat_one_in(p: Parser) -> Value | None:
-    a = _hole(p, "is")
-    p.expect("is")
-    one = p.peek()
-    if one is None or one.kind != "num" or one.tok.value != 1:
-        return None
-    p.pos += 1
-    p.expect("in")
-    p.expect("what")
-    f = _pct_of(a)
-    if f == 0:
-        raise CalcError("division by zero")
-    return Q(f, fmt="one_in")
-
-
-def _pat_in_what_pct(p: Parser) -> Value | None:
-    a = _hole(p, "in")
-    p.expect("in")
-    b = _hole(p, "is")
-    p.expect("is")
-    p.expect("what")
-    p.expect("%", "percent")
-    return Q(_ratio(a, b, p.rates), pct=True)
-
-
-def _pat_proportion(p: Parser) -> Value | None:
-    p.take("if")
-    x1 = _hole(p, "is")
-    p.expect("is")
-    y1 = _hole(p, ",", "what")
-    p.take(",")
-    p.expect("what")
-    p.expect("is")
-    y2 = _hole(p)
-    if not p.done():
-        return None
-    qx, qy1, qy2 = _q(x1), _q(y1), _q(y2)
-    if qy1.pct or qy2.pct:
-        if qy1.mag == 0:
-            raise CalcError("division by zero")
-        r = qy2.mag / qy1.mag
-    else:
-        r = _ratio(qy2, qy1, p.rates)
-    return Q(qx.mag * r, qx.units, pct=qx.pct)
-
-
-def _pat_what_per(p: Parser) -> Value | None:
-    a = _hole(p, "is")
-    p.expect("is")
-    p.expect("what")
-    p.expect("per", "a")
-    unit = p.unit_expr()
-    if unit is None:
-        return None
-    return _rebase_rate(_q(a), unit, p.rates)
-
-
-PATTERNS: list[Callable[[Parser], Value | None]] = [
-    _pat_change,
-    _pat_what_pct,
-    _pat_as_pct_of,
-    _pat_of_what,
-    _pat_one_in,
-    _pat_in_what_pct,
-    _pat_proportion,
-    _pat_what_per,
-]
+        return target
 
 
 def _expression_ranges(items: list[Item], keys: list[str]) -> Iterator[tuple[int, int]]:

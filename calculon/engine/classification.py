@@ -1,22 +1,21 @@
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import datetime
 from decimal import Decimal
 from functools import cache
 from itertools import chain, groupby, pairwise
 
 from . import ukrainian as UK
 from . import units as U
-from .currency import KNOWN_CODES, RateTable
+from .context import Config as Config
+from .context import Context, Item
+from .context import ParseError as ParseError
+from .context import QuestionOperandError as QuestionOperandError
+from .context import var_key as var_key
+from .currency import KNOWN_CODES
 from .currency import NAMES as CURRENCY_NAMES
-from .diagnostics import DiagnosticError
 from .lexer import Tok
 from .months import MONTHS
-from .values import (
-    Value,
-)
 
 KEYWORDS = {
     "of",
@@ -42,24 +41,9 @@ KEYWORDS = {
     "by",
     "mod",
     "remainder",
-    "x",
     "the",
     "and",
     "power",
-    "percent",
-    "percentage",
-    "fraction",
-    "multiplier",
-    "sci",
-    "scientific",
-    "hex",
-    "hexadecimal",
-    "binary",
-    "bin",
-    "octal",
-    "oct",
-    "decimal",
-    "dec",
     "today",
     "now",
     "time",
@@ -78,15 +62,6 @@ KEYWORDS = {
     "last",
     "this",
     "if",
-    "total",
-    "sum",
-    "subtotal",
-    "average",
-    "avg",
-    "mean",
-    "median",
-    "count",
-    "stdev",
     "standard",
     "deviation",
     "prev",
@@ -105,15 +80,23 @@ KEYWORDS = {
     "halfway",
     "with",
     "then",
-    "hundred",
-    "thousand",
-    "thousands",
-    "million",
-    "millions",
-    "billion",
-    "billions",
-    "trillion",
-    "trillions",
+}
+FORMAT_TARGETS = {
+    "percent": "pct",
+    "percentage": "pct",
+    "fraction": "fraction",
+    "multiplier": "x",
+    "x": "x",
+    "sci": "sci",
+    "scientific": "sci",
+    "hex": "hex",
+    "hexadecimal": "hex",
+    "binary": "bin",
+    "bin": "bin",
+    "octal": "oct",
+    "oct": "oct",
+    "decimal": "dec",
+    "dec": "dec",
 }
 WORD_SCALES = {
     "hundred": Decimal(100),
@@ -139,7 +122,6 @@ WORD_SCALES = {
     "мільярди": Decimal(10) ** 9,
     "мільярдів": Decimal(10) ** 9,
 }
-KEYWORDS |= set(WORD_SCALES)
 SOFT = {
     "of",
     "on",
@@ -200,9 +182,8 @@ FLOAT_FUNCTIONS: dict[str, Callable[[float], float]] = {
 FUNCTIONS = FLOAT_FUNCTIONS.keys() | {"abs", "fact", "factorial", "sqrt"}
 ROUNDERS = {"round", "floor", "ceil", "ceiling"}
 TRIG = {"sin", "cos", "tan"}
-CONSTANTS = {"pi": Decimal("3.14159265358979323846264338327950288"), "π": None, "e": None}
-CONSTANTS["π"] = CONSTANTS["pi"]
-CONSTANTS["e"] = Decimal("2.71828182845904523536028747135266250")
+_PI = Decimal("3.14159265358979323846264338327950288")
+CONSTANTS = {"pi": _PI, "π": _PI, "e": Decimal("2.71828182845904523536028747135266250")}
 WEEKDAYS = {
     d: i
     for i, names in enumerate(
@@ -244,6 +225,7 @@ AGGREGATES = {
     "count": "count",
     "stdev": "stdev",
 }
+KEYWORDS.update(FORMAT_TARGETS, WORD_SCALES, AGGREGATES)
 LIST_SEPARATORS = {"and", ";"}
 DATE_RANGE_SEPARATORS = {"to", "until", "till", "through", "-", "−", "–"}
 
@@ -312,66 +294,6 @@ def tz_table() -> dict[str, str]:
     table.update(TZ_ALIASES)
     table.update(UK.CITIES)
     return table
-
-
-@dataclass
-class Config:
-    number_style: str = "comma_dot"
-    dollar: str = "USD"
-    now: Callable[[], datetime] = datetime.now
-
-
-@dataclass
-class Item:
-    kind: str
-    key: str
-    tok: Tok
-    end_tok: Tok
-    extra: object = None
-
-    @property
-    def start(self) -> int:
-        return self.tok.start
-
-    @property
-    def end(self) -> int:
-        return self.end_tok.end
-
-
-@dataclass
-class Context:
-    rates: RateTable
-    config: Config = field(default_factory=Config)
-    variables: dict[str, Value] = field(default_factory=dict)
-    invalid_variables: set[str] = field(default_factory=set)
-    var_names: dict[str, str] = field(default_factory=dict)
-    line_values: list[Value | None] = field(default_factory=list)
-    block: list[int] = field(default_factory=list)
-    tags: dict[str, list[int]] = field(default_factory=dict)
-    custom_units: set[str] = field(default_factory=set)
-
-    def set_var(self, name: str, value: Value) -> None:
-        key = var_key(name)
-        self.variables[key] = value
-        self.invalid_variables.discard(key)
-        self.var_names[key] = name.strip()
-
-    def invalidate_var(self, name: str) -> None:
-        key = var_key(name)
-        self.variables.pop(key, None)
-        self.invalid_variables.add(key)
-
-
-def var_key(name: str) -> str:
-    return " ".join(name.lower().split())
-
-
-class ParseError(DiagnosticError):
-    pass
-
-
-class QuestionOperandError(ParseError):
-    pass
 
 
 def classify(toks: list[Tok], ctx: Context, *, remember_units: bool = True) -> list[Item]:
@@ -490,7 +412,7 @@ def _classify_word(t: Tok, toks: list[Tok], i: int, items: list[Item]) -> Item:
         and (nxt is None or (nxt.kind == "WORD" and nxt.text.lower() in CONVERT_WORDS))
     ):
         return Item("unit", U.lookup("inch") or "inch", t, t)
-    if low in AGGREGATES or low in KEYWORDS:
+    if low in KEYWORDS:
         return Item("kw", low, t, t)
     if prev_item is not None and prev_item.kind == "kw" and prev_item.key == "as":
         if low in ("char", "символ"):

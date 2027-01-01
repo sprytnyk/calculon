@@ -106,6 +106,13 @@ def test_malformed_formula_does_not_return_its_last_number(operator: str) -> Non
     assert line.error
 
 
+def test_nested_products_fit_the_parser_stack() -> None:
+    depth = 210
+    text = "1*(" * depth + "1" + ")" * depth
+    line = evaluate_sheet(text, RATES, CONFIG).lines[0]
+    assert line.text == "1" and line.diagnostic is None
+
+
 def test_long_malformed_formula_is_not_reparsed_at_every_operator(monkeypatch) -> None:
     original = Parser.statement
     attempts = 0
@@ -755,6 +762,13 @@ def test_compound_assignment() -> None:
 
 def test_divider_resets_variables() -> None:
     assert calc("a = 5\na\n---\na") == ["5", "5", "", ""]
+
+
+def test_divider_preserves_line_references_but_clears_the_section() -> None:
+    text = "fee = $10 #trip\n$5 per seat\n---\ntotal\ntotal of #trip\n3 seats\nline1"
+    result = evaluate_sheet(text, RATES, CONFIG)
+    assert result.variables == []
+    assert [line.text for line in result.lines[3:]] == ["0", "0", "3", "$10.00"]
 
 
 def test_line_references_and_continuation() -> None:

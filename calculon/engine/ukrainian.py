@@ -1,9 +1,5 @@
-from typing import TYPE_CHECKING
-
 from . import units as U
-
-if TYPE_CHECKING:
-    from .classification import Item
+from .context import Item
 
 WORDS = {
     "у": "in",
@@ -198,8 +194,6 @@ def _text(it: Item) -> str | None:
 
 
 def apply(items: list[Item]) -> list[Item]:
-    from .classification import Item
-
     out: list[Item] = []
     k = 0
     while k < len(items):
