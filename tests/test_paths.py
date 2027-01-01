@@ -4,8 +4,10 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QCoreApplication, QSettings, QStandardPaths
 
-from calculon import paths, rates
-from calculon.settings import Settings, open_settings, own_words_file
+from calculon import paths
+from calculon.repositories import rates
+from calculon.repositories.settings import SettingsRepository, open_settings, own_words_file
+from calculon.services.settings import Settings
 
 
 @pytest.fixture
@@ -19,14 +21,14 @@ def clean(app):
 
 
 def test_new_install_keeps_everything_in_config_dir(clean, home: Path) -> None:
-    Settings(sheets_dir=str(home / "sheets")).save()
+    Settings(sheets_dir=str(home / "sheets")).save(SettingsRepository())
     directory = paths.config_dir()
     assert Path(open_settings().fileName()) == directory / "settings.ini"
     assert (directory / "settings.ini").is_file()
     assert own_words_file() == directory / "words.txt"
     assert rates.cache_file() == directory / "rates-cache.json"
     assert not paths.uses_old_paths()
-    assert Settings.load().sheets_dir == str(home / "sheets")
+    assert Settings.load(SettingsRepository()).sheets_dir == str(home / "sheets")
 
 
 def test_old_users_keep_their_settings_and_data(clean, home: Path) -> None:
@@ -35,7 +37,7 @@ def test_old_users_keep_their_settings_and_data(clean, home: Path) -> None:
     old.sync()
     assert paths.uses_old_paths()
     assert open_settings().format() == QSettings.Format.NativeFormat
-    assert Settings.load().sheets_dir == str(home / "old sheets")
+    assert Settings.load(SettingsRepository()).sheets_dir == str(home / "old sheets")
     app_data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
     assert own_words_file() == Path(app_data) / "words.txt"
     assert rates.cache_file() == Path(app_data) / "rates-cache.json"

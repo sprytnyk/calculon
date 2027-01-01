@@ -8,10 +8,18 @@ class WordRepository:
 
     def load(self) -> set[str]:
         try:
-            text = self.path.read_text(encoding="utf-8")
+            lines = self.path.read_bytes().splitlines()
         except OSError:
             return set()
-        return {word.strip() for word in text.splitlines() if word.strip()}
+        words = set()
+        for line in lines:
+            try:
+                word = line.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                continue
+            if word:
+                words.add(word)
+        return words
 
     def append(self, word: str) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

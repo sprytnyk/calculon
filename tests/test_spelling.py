@@ -1,11 +1,15 @@
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from queue import Queue
+from unittest.mock import Mock
 
 import pytest
 
-from calculon import spelling
-from calculon.spelling import SpellChecker, Status, misspelled, words
+from calculon.controllers.spelling import SpellingController
+from calculon.repositories import hunspell
+from calculon.services import spelling
+from calculon.services.spelling import SpellChecker, Status, misspelled, words
 
 
 def found(text: str) -> list[str]:
@@ -76,6 +80,34 @@ def test_own_words_ignore_and_vocabulary(tmp_path: Path) -> None:
     assert "zzz" not in SpellChecker(file).own
 
 
+def test_bad_personal_word_does_not_hide_other_words(tmp_path):
+    path = tmp_path / "words.txt"
+    original = b"CalculonUser\n\xff\nMyWord\n"
+    path.write_bytes(original)
+    checker = SpellChecker.load({}, path)
+    assert checker.own >= {"CalculonUser", "MyWord"}
+    assert path.read_bytes() == original
+
+
+def test_spelling_can_retry_after_loader_failure(tmp_path):
+    editor = Mock(vocabulary=[])
+    completed = Queue()
+    checker = SpellChecker()
+    checker.sources = {"en": "en-US"}
+    loader = Mock(side_effect=[OSError("unavailable"), checker])
+    controller = SpellingController(editor, completed.put, lambda: tmp_path / "words.txt", loader)
+    controller.discovered(Status(True, {"en-US": "en-US"}))
+    controller.apply(True, "auto")
+    failed = completed.get(timeout=2)
+    assert failed is None
+    controller.loaded(failed, "auto")
+    assert not controller.loading
+    controller.apply(True, "auto")
+    controller.loaded(completed.get(timeout=2), "auto")
+    assert controller.checker is checker
+    controller.close()
+
+
 def test_install_hint_names_what_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spelling, "platform_key", lambda: "linux")
     nothing = Status(library=False)
@@ -96,7 +128,7 @@ def test_probe_finds_hunspell_files(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         (tmp_path / f"{name}.aff").write_text("SET UTF-8\n")
         (tmp_path / f"{name}.dic").write_text("0\n")
     monkeypatch.setattr(spelling, "platform_key", lambda: "linux")
-    monkeypatch.setattr(spelling, "dictionary_dirs", lambda: [tmp_path])
+    monkeypatch.setattr(hunspell, "dictionary_dirs", lambda platform: [tmp_path])
     status = spelling.probe()
     assert status.english == ("en-US", "en-GB")
     assert status.selected() == {"en": str(tmp_path / "en_US"), "uk": str(tmp_path / "uk_UA")}
@@ -112,14 +144,14 @@ def test_macos_finds_macports_hunspell(monkeypatch: pytest.MonkeyPatch) -> None:
             return library
         raise OSError(name)
 
-    monkeypatch.setattr(spelling.ctypes, "CDLL", open_library)
-    monkeypatch.setattr(spelling, "_declare", lambda _lib: None)
-    spelling.load_library.cache_clear()
+    monkeypatch.setattr(hunspell.ctypes, "CDLL", open_library)
+    monkeypatch.setattr(hunspell, "_declare", lambda _lib: None)
+    hunspell.load_library.cache_clear()
     try:
-        assert spelling.load_library() is library
-        assert Path("/opt/local/share/hunspell") in spelling.dictionary_dirs()
+        assert hunspell.load_library("darwin") is library
+        assert Path("/opt/local/share/hunspell") in hunspell.dictionary_dirs("darwin")
     finally:
-        spelling.load_library.cache_clear()
+        hunspell.load_library.cache_clear()
 
 
 def test_hunspell_selects_an_installed_english_variant(
@@ -134,8 +166,8 @@ def test_hunspell_selects_an_installed_english_variant(
             (directory / f"{name}.dic").touch()
     (user / "en_CA.aff").touch()
     monkeypatch.setattr(spelling, "platform_key", lambda: "linux")
-    monkeypatch.setattr(spelling, "dictionary_dirs", lambda: [user, system])
-    monkeypatch.setattr(spelling, "load_library", lambda: object())
+    monkeypatch.setattr(hunspell, "dictionary_dirs", lambda platform: [user, system])
+    monkeypatch.setattr(hunspell, "load_library", lambda platform: object())
 
     status = spelling.probe()
     assert status.english == ("en-GB", "en-US")

@@ -4,6 +4,7 @@ from PySide6.QtCore import (
     QFileSystemWatcher,
     QPoint,
     QRectF,
+    QSignalBlocker,
     QSize,
     Qt,
     QTimer,
@@ -36,9 +37,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..controllers.sidebar import DIRECTORY, PINNED, SECTION, TRASH, Move, SidebarController
+from ..documents import HELP, SHEET, TRASH_DIR, TRASHED, display_name
 from ..services.sidebar import Contents, TrashEntry
-from ..storage import TRASH_DIR, SheetStore
-from ..workspace import HELP, SHEET, TRASHED
 from . import icons
 from .find_bar import search_field
 
@@ -137,7 +137,7 @@ class Sidebar(QWidget):
 
     def __init__(
         self,
-        store: SheetStore | SidebarController,
+        controller: SidebarController,
         tr,
         parent: QWidget | None = None,
         *,
@@ -145,12 +145,10 @@ class Sidebar(QWidget):
         populate: bool = True,
     ):
         super().__init__(parent)
-        self.controller = (
-            store if isinstance(store, SidebarController) else SidebarController.for_store(store)
-        )
+        self.controller = controller
         self.tr_ = tr
         self._contents: Contents | None = None
-        self.expanded = set(expanded or ())
+        self.controller.expanded.update(expanded or ())
         self._collapsed_sections: set[str] = set()
         self.current: tuple[str, str] | None = None
         self._last_row: tuple[str, str] | None = None
@@ -232,14 +230,17 @@ class Sidebar(QWidget):
         self.rebuild()
 
     @property
-    def store(self) -> SheetStore:
-        return self.controller.service.repository
+    def expanded(self) -> set[str]:
+        return self.controller.expanded
 
     def set_controller(self, controller: SidebarController) -> None:
+        self.cancel_move()
+        self._debounce.stop()
+        with QSignalBlocker(self.search):
+            self.search.clear()
         self.clear_current()
         self.controller = controller
         self._last_row = None
-        self.expanded.clear()
         self._collapsed_sections.clear()
         self.rebuild()
 
@@ -247,15 +248,15 @@ class Sidebar(QWidget):
         watched = set(self.watcher.directories())
         scanned_paths: set[str] = set()
 
-        def watch(directory: Path) -> None:
+        def watch(directory: Path) -> bool:
             path = str(directory)
-            if path not in watched and path not in scanned_paths:
+            new = path not in watched and path not in scanned_paths
+            if new:
                 self.watcher.addPath(path)
             scanned_paths.add(path)
+            return new
 
-        contents = self.controller.service.contents(
-            watch, reload_meta or str(self.store.root) not in watched
-        )
+        contents = self.controller.service.contents(watch, reload_meta, self.search.text().strip())
         obsolete_watches = watched - scanned_paths
         if obsolete_watches:
             self.watcher.removePaths(list(obsolete_watches))
@@ -303,9 +304,8 @@ class Sidebar(QWidget):
         sheet_icon = icons.icon("sheet")
         pin_icon = icons.icon("pin")
         directory_icon = icons.icon("directory")
-        query = self.search.text().strip()
-        if query:
-            hits = self.controller.service.search(query)
+        if contents.hits is not None:
+            hits = contents.hits
             for node in hits:
                 directory = node.rel.rpartition("/")[0]
                 label = f"{node.name}  ·  {directory}" if directory else node.name
@@ -538,8 +538,8 @@ class Sidebar(QWidget):
 
     def pin_current(self) -> None:
         data = self._selected()
-        if data and data[0] in (SHEET, PINNED):
-            self._set_pinned(data[1], not self.store.is_pinned(data[1]))
+        if data and data[0] in (SHEET, PINNED) and self._contents:
+            self._set_pinned(data[1], not self._contents.is_pinned(data[1]))
 
     def show_current_in_directory(self) -> None:
         data = self._selected()
@@ -567,7 +567,7 @@ class Sidebar(QWidget):
         self.btn_sheet.setEnabled(False)
         self.btn_directory.setEnabled(False)
         self.tree.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop)
-        self.move_notice.setText(self.t("vim_move_notice", name=self.store.display_name(data[1])))
+        self.move_notice.setText(self.t("vim_move_notice", name=display_name(data[1])))
         self.move_notice.show()
         if self.search.text():
             self.search.clear()
@@ -626,7 +626,7 @@ class Sidebar(QWidget):
     def delete_current(self) -> None:
         data = self._selected()
         if data and data[0] == TRASH:
-            if self.store.trashed():
+            if self._contents and self._contents.trash_count:
                 self.empty_trash.emit()
         else:
             self._trash_selected()
@@ -658,7 +658,7 @@ class Sidebar(QWidget):
             menu.addSeparator()
             add("rename", lambda: self.rename.emit(key))
             if kind in (SHEET, PINNED):
-                if self.store.is_pinned(key):
+                if self._contents and self._contents.is_pinned(key):
                     add("unpin", lambda: self._set_pinned(key, False))
                 else:
                     add("pin", lambda: self._set_pinned(key, True))
@@ -668,7 +668,7 @@ class Sidebar(QWidget):
         elif kind in (TRASHED, TRASHED_DIR) and "/" not in key:
             add("restore", lambda: self.restore.emit(key))
             add("delete_forever", lambda: self.delete_forever.emit(key))
-        elif kind == TRASH and self.store.trashed():
+        elif kind == TRASH and self._contents and self._contents.trash_count:
             add("empty_trash", self.empty_trash.emit)
         if not menu.isEmpty():
             icons.show_in_menu(menu)

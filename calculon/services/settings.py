@@ -1,14 +1,14 @@
 from dataclasses import asdict, dataclass
+from typing import TYPE_CHECKING
 
-from .engine import Config, FormatOptions
-from .engine.currency import KNOWN_CODES
-from .engine.numbers import DEFAULT_NUMBER_STYLE, NUMBER_STYLES
-from .repositories.settings import SettingsRepository
-from .repositories.settings import default_sheets_dir as default_sheets_dir
-from .repositories.settings import open_settings as open_settings
-from .repositories.settings import own_words_file as own_words_file
+from ..engine import Config, FormatOptions
+from ..engine.currency import KNOWN_CODES
+from ..engine.numbers import DEFAULT_NUMBER_STYLE, NUMBER_STYLES
+from ..translations import LANGUAGES
 from .spelling import AUTOMATIC_SPELLING, ENGLISH_SPELLINGS
-from .translations import LANGUAGES
+
+if TYPE_CHECKING:
+    from ..repositories.settings import SettingsRepository
 
 DEFAULT_RATES_URL = "https://open.er-api.com/v6/latest/USD"
 FALLBACK_RATES_URL = "https://api.frankfurter.dev/v1/latest?base=USD"
@@ -55,11 +55,10 @@ class Settings:
     last_sheet: str = ""
 
     @classmethod
-    def load(cls, repository: SettingsRepository | None = None) -> Settings:
-        store = repository if repository is not None else SettingsRepository()
+    def load(cls, repository: SettingsRepository) -> Settings:
         settings = cls()
         defaults = asdict(settings)
-        values = store.read(defaults)
+        values = repository.read(defaults)
         choices = {
             "theme": ("dark", "light", "system"),
             "colours": COLOUR_SCHEMES,
@@ -78,9 +77,8 @@ class Settings:
         settings.font_size = max(8, min(settings.font_size, 40))
         return settings
 
-    def save(self, repository: SettingsRepository | None = None) -> None:
-        store = repository if repository is not None else SettingsRepository()
-        store.write(asdict(self))
+    def save(self, repository: SettingsRepository) -> None:
+        repository.write(asdict(self))
 
     @property
     def time_24h(self) -> bool:

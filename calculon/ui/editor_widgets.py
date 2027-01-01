@@ -1,5 +1,5 @@
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
@@ -7,6 +7,7 @@ from PySide6.QtCore import (
     QModelIndex,
     QRect,
     QRectF,
+    QSignalBlocker,
     QSize,
     Qt,
     QTimer,
@@ -37,10 +38,11 @@ from PySide6.QtWidgets import (
 )
 
 from ..engine.sheet import INPUT_WARNINGS
-from ..spelling import misspelled
+from ..services.spelling import misspelled
 from .theme import Theme
 
 if TYPE_CHECKING:
+    from ..engine import LineResult
     from .editor import SheetEdit
 
 SYMBOL_RUN = re.compile(r"[-=<>!+*|/&:~.^%]{2,}")
@@ -66,6 +68,20 @@ class Highlighter(QSyntaxHighlighter):
         self.check: Callable[[str], bool] | None = None
         self.typing: tuple[int, int] = NO_WORD
         self.set_theme(theme)
+
+    def update_spans(self, lines: list[LineResult]) -> None:
+        old = self.spans
+        self.spans = [line.spans for line in lines]
+        self.rehighlight_blocks(
+            n for n, spans in enumerate(self.spans) if n >= len(old) or old[n] != spans
+        )
+
+    def rehighlight_blocks(self, numbers: Iterable[int]) -> None:
+        doc = self.document()
+        with QSignalBlocker(self.editor):
+            for n in numbers:
+                if n >= 0 and (block := doc.findBlockByNumber(n)).isValid():
+                    self.rehighlightBlock(block)
 
     def set_theme(self, theme: Theme) -> None:
         def fmt(color: str, bold: bool = False, italic: bool = False) -> QTextCharFormat:
@@ -146,6 +162,19 @@ class Highlighter(QSyntaxHighlighter):
                 self.setFormat(left, right - left, self._warning_format)
 
 
+def block_at(editor: SheetEdit, y: int) -> int:
+    block = editor.firstVisibleBlock()
+    offset = editor.contentOffset()
+    while block.isValid():
+        geo = editor.blockBoundingGeometry(block).translated(offset)
+        if geo.top() <= y < geo.bottom():
+            return block.blockNumber()
+        if geo.top() > y:
+            break
+        block = block.next()
+    return -1
+
+
 class ResultsArea(QWidget):
     copied = Signal(str)
     resized = Signal(int)
@@ -166,18 +195,6 @@ class ResultsArea(QWidget):
     def sizeHint(self) -> QSize:
         return QSize(self.editor.results_width, 0)
 
-    def _block_at(self, y: int) -> int:
-        block = self.editor.firstVisibleBlock()
-        offset = self.editor.contentOffset()
-        while block.isValid():
-            geo = self.editor.blockBoundingGeometry(block).translated(offset)
-            if geo.top() <= y < geo.bottom():
-                return block.blockNumber()
-            if geo.top() > y:
-                break
-            block = block.next()
-        return -1
-
     def _near_edge(self, x: int) -> bool:
         return x < 6
 
@@ -187,7 +204,7 @@ class ResultsArea(QWidget):
             width = self.editor.results_width - (x - self._drag_x)
             self.editor.set_results_width(width)
             return
-        n = self._block_at(int(event.position().y()))
+        n = block_at(self.editor, int(event.position().y()))
         if self._near_edge(x):
             self.setCursor(Qt.CursorShape.SplitHCursor)
         elif self.editor.result_text(n):
@@ -218,7 +235,7 @@ class ResultsArea(QWidget):
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         if not left_button:
             return
-        line = self._block_at(int(position.y()))
+        line = block_at(self.editor, int(position.y()))
         editor = self.editor
         if not editor.result_text(line):
             return
@@ -303,7 +320,7 @@ class ResultsArea(QWidget):
         n = self._answer_before_scroll
         self._answer_before_scroll = None
         if n is None:
-            n = self._block_at(int(event.position().y()))
+            n = block_at(self.editor, int(event.position().y()))
         if self.editor.result_text(n):
             self.setFocus(Qt.FocusReason.MouseFocusReason)
             self._select(self.editor.document().findBlockByNumber(n))
@@ -393,7 +410,7 @@ class LineNumbers(QWidget):
         return self.editor.fontMetrics().horizontalAdvance("9") * digits + 18
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        n = self.editor.results._block_at(int(event.position().y()))
+        n = block_at(self.editor, int(event.position().y()))
         if n < 0:
             return
         block = self.editor.document().findBlockByNumber(n)

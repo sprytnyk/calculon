@@ -24,12 +24,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..controllers.rates import rate_fetcher
 from ..engine import RateTable
 from ..engine.currency import KNOWN_CODES
 from ..engine.numbers import NUMBER_STYLES, number_sample
-from ..rates import fetch_rates
-from ..settings import TIME_FORMATS, Settings
-from ..spelling import AUTOMATIC_SPELLING, Status, platform_key, probe
+from ..services.rates import RateFetcher
+from ..services.settings import TIME_FORMATS, Settings
+from ..services.spelling import AUTOMATIC_SPELLING, Status, platform_key, probe
 from ..translations import LANGUAGES
 from . import icons
 from .theme import GLACIER_DARK, PALETTES, Theme, render_style
@@ -109,12 +110,19 @@ class Card(QFrame):
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings: Settings, tr, parent: QWidget | None = None):
-        from PySide6.QtNetwork import QNetworkAccessManager
-
+    def __init__(
+        self,
+        settings: Settings,
+        tr,
+        parent: QWidget | None = None,
+        *,
+        spell_status: Status | None = None,
+        fetch: RateFetcher | None = None,
+    ):
         super().__init__(parent)
         self.t = tr
         self.original = settings
+        self.spell_status = spell_status
         theme: Theme = getattr(parent, "theme", GLACIER_DARK)
         self._error_colour = theme.error
         self.setObjectName("settings")
@@ -170,7 +178,8 @@ class SettingsDialog(QDialog):
         layout.setSpacing(0)
         layout.addLayout(body, 1)
         layout.addWidget(footer)
-        self._net = QNetworkAccessManager(self)
+        self._fetch = fetch if fetch is not None else rate_fetcher(self)
+        self._url_test_id = 0
 
     def _add_page(self, icon_name: str, title: str, cards: list[tuple[str, QWidget]]) -> None:
         item = QListWidgetItem(icons.icon(icon_name), title)
@@ -270,7 +279,7 @@ class SettingsDialog(QDialog):
 
     def _spelling(self, s: Settings) -> list[tuple[str, QWidget]]:
         card = Card()
-        status = getattr(self.parent(), "spell_status", None) or probe()
+        status = self.spell_status or probe()
         self.spell_check = QCheckBox(self.t("spell_check"))
         self.spell_check.setChecked(s.spell_check and status.available)
         self.spell_check.setEnabled(status.available)
@@ -375,6 +384,7 @@ class SettingsDialog(QDialog):
         self.test_result.setTextFormat(Qt.TextFormat.PlainText)
         self.test_result.setWordWrap(True)
         self.test_result.hide()
+        self.rates_url.textChanged.connect(self.test_result.hide)
         source.add("", self.test_result)
 
         fmt = Card()
@@ -407,18 +417,22 @@ class SettingsDialog(QDialog):
         url = self.rates_url.text().strip()
         if not url:
             return
+        self._url_test_id += 1
+        test_id = self._url_test_id
         self.test_result.show()
         self.test_result.setStyleSheet("")
         self.test_result.setText("…")
 
         def done(table: RateTable | None, error: str) -> None:
+            if test_id != self._url_test_id or url != self.rates_url.text().strip():
+                return
             if table is None:
                 self.test_result.setStyleSheet(f"color: {self._error_colour};")
                 self.test_result.setText(self.t("test_fail", error=error))
                 return
             self.test_result.setText(self.t("test_ok", count=len(table.rates), base=table.base))
 
-        fetch_rates(self._net, url, done)
+        self._fetch(url, done)
 
     def result_settings(self) -> Settings:
         dollar = self.dollar.currentText().strip().upper()

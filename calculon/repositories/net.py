@@ -1,7 +1,7 @@
 from PySide6.QtCore import QUrl
 from PySide6.QtNetwork import QNetworkRequest
 
-from . import __version__
+from .. import __version__
 
 TIMEOUT_MS = 15000
 

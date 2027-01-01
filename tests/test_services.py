@@ -1,18 +1,12 @@
 from unittest.mock import Mock
 
-from PySide6.QtCore import QSettings
-
 from calculon.controllers.sidebar import DIRECTORY, PINNED, SECTION, SidebarController
-from calculon.engine import RateTable
-from calculon.file_sync import Action, Decision, FileSyncService
-from calculon.rates import STALE_AFTER, RatesService
+from calculon.documents import EXTERNAL
 from calculon.repositories.files import ExternalFiles
-from calculon.repositories.rates import RateCache
-from calculon.repositories.settings import SettingsRepository
-from calculon.settings import COLOUR_SCHEMES, Settings, WindowState
-from calculon.storage import SheetStore
-from calculon.ui.theme import PALETTES
-from calculon.workspace import EXTERNAL, Document, Workspace
+from calculon.repositories.sheets import SheetStore
+from calculon.services.file_sync import Action, Decision, FileSyncService
+from calculon.services.settings import COLOUR_SCHEMES, Settings, WindowState
+from calculon.services.workspace import Workspace
 
 
 def test_heading_keeps_destination_across_rename_and_trash(tmp_path):
@@ -37,34 +31,25 @@ def test_external_save_preserves_original_line_endings_and_checks_disk_text(tmp_
     path = tmp_path / "Budget.md"
     original = "\ufeffone\r\ntwo"
     files.read.return_value = original
-    doc = Document(EXTERNAL, str(path), disk_text=original, editor_text="one\ntwo")
+    files.exists.return_value = True
+    files.is_file.return_value = True
+    files.writable.return_value = True
+    doc = workspace.open_path(path)
+    assert doc.kind == EXTERNAL
+    assert workspace.reopen(doc, set())
     sync = FileSyncService(workspace)
+    assert not sync.mark_synced(doc, "one\ntwo", original)
     result = sync.sync(doc, "one\nthree", Action.SAVE, None, lambda: None)
     assert result.decision == Decision.WRITE
     files.write.assert_called_once_with(path, "\ufeffone\r\nthree", original)
 
 
-def test_rates_retry_uses_injected_clock_and_cache(app):
-    cache = Mock(spec=RateCache)
-    cache.load.return_value = RateTable(), 10
-    clock = Mock(return_value=10 + STALE_AFTER)
-    fetch = Mock()
-    service = RatesService(["first", "second"], cache=cache, clock=clock, fetch=fetch)
-    service.refresh_if_stale()
-    fetch.assert_not_called()
-    clock.return_value += 1
-    service.refresh_if_stale()
-    fetch.call_args.args[2](None, "offline")
-    assert [call.args[1] for call in fetch.call_args_list] == ["first", "second"]
-    cache.save.assert_not_called()
-    table = RateTable()
-    fetch.call_args.args[2](table, "")
-    cache.save.assert_called_once_with(table, clock.return_value)
-    assert service.table is table
-    assert not service.busy and not service.error
-
-
 def test_window_state_and_preferences_preserve_each_other(tmp_path):
+    from PySide6.QtCore import QSettings
+
+    from calculon.repositories.settings import SettingsRepository
+    from calculon.ui.theme import PALETTES
+
     store = QSettings(str(tmp_path / "prefs.ini"), QSettings.Format.IniFormat)
     repository = SettingsRepository(store)
     store.setValue("unrelated", "unchanged")

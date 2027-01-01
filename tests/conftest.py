@@ -1,13 +1,14 @@
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QSettings
-from PySide6.QtWidgets import QApplication
 
-from calculon import paths, rates
-from calculon.settings import Settings, open_settings
-from calculon.ui.main_window import MainWindow
+if TYPE_CHECKING:
+    from PySide6.QtCore import QSettings
+
+    from calculon.services.settings import Settings
+    from calculon.ui.main_window import MainWindow
 
 
 def pytest_addoption(parser):
@@ -36,6 +37,11 @@ def home(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def app(home: Path, worker_id: str):
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtWidgets import QApplication
+
+    from calculon import paths
+
     organization = "calculon-tests" if worker_id == "master" else f"calculon-tests-{worker_id}"
     QCoreApplication.setOrganizationName(organization)
     QCoreApplication.setApplicationName("Calculon")
@@ -44,8 +50,9 @@ def app(home: Path, worker_id: str):
 
 
 @pytest.fixture
-def window_settings(app, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> QSettings:
-    monkeypatch.setattr(rates.RatesService, "refresh", lambda self: None)
+def window_settings(app, tmp_path: Path) -> QSettings:
+    from calculon.repositories.settings import open_settings
+
     qs = open_settings()
     qs.clear()
     qs.setValue("sheets_dir", str(tmp_path / "sheets"))
@@ -54,10 +61,12 @@ def window_settings(app, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> QSe
 
 @pytest.fixture
 def open_window(window_settings):
+    from calculon.ui.main_window import MainWindow
+
     opened: list[MainWindow] = []
 
     def start(settings: Settings | None = None, *, show: bool = True) -> MainWindow:
-        w = MainWindow(settings)
+        w = MainWindow(settings, fetch_rates=lambda url, done: done(None, ""))
         opened.append(w)
         if show:
             w.show()
@@ -79,6 +88,8 @@ def window(open_window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Main
 
 
 def dispose(w: MainWindow) -> None:
+    from PySide6.QtCore import QCoreApplication, QEvent
+
     w.close()
     w.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

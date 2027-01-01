@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QMessageBox
 from side_vim import Mode
 from side_vim.keys import control_modifier
 
-from calculon.storage import SheetStore
+from calculon.repositories.sheets import SheetStore
 from calculon.ui.editor import sheet_text
 from calculon.ui.main_window import MainWindow
 from calculon.ui.settings_dialog import SettingsDialog
@@ -52,7 +52,7 @@ def test_outside_change_reloads_a_saved_sheet(window: MainWindow) -> None:
     path = write_later(window, rel, "2 + 2")
     window._file_changed(path)
     assert window.editor.toPlainText() == "2 + 2"
-    assert not window._dirty
+    assert not window.controller.dirty
     assert window.message_label.text() == window.t("external_change", name="Sheet")
     assert path in window.file_watcher.files()
 
@@ -98,7 +98,7 @@ def test_sheet_reconciliation_conflict_blocks_writes_until_reload(window, via_wa
     assert window.editor.toPlainText() == "local edits"
     assert window.store.read(rel) == "external edits"
 
-    window.reload_from_disk_button.click()
+    window.conflict_notice.reload.click()
     assert window.editor.toPlainText() == "external edits"
     assert window.store.read(rel) == "external edits"
     assert not window.conflict_notice.isVisible()
@@ -115,12 +115,12 @@ def test_sheet_reconciliation_overwrite_requires_the_same_disk_version(window) -
     path = write_later(window, rel, "newer external edits")
     window._file_changed(path)
 
-    window.overwrite_button.click()
+    window.conflict_notice.overwrite.click()
     assert window.store.read(rel) == "newer external edits"
     assert window.editor.toPlainText() == "local edits"
     assert window.conflict_notice.isVisible()
 
-    window.overwrite_button.click()
+    window.conflict_notice.overwrite.click()
     assert window.store.read(rel) == "local edits"
     assert not window.conflict_notice.isVisible()
 
@@ -149,7 +149,7 @@ def test_sheet_reconciliation_matching_edits_keep_undo(hidden_sheet_window) -> N
     rel = window.current[1]
     window.editor.insertPlainText("matching edits")
     window._file_changed(write_later(window, rel, "matching edits"))
-    assert not window._dirty
+    assert not window.controller.dirty
     assert window.conflict_notice.isHidden()
     window.editor.undo()
     assert window.editor.toPlainText() == ""
@@ -274,7 +274,7 @@ def test_sheet_reconciliation_copy_keeps_a_leading_bom(hidden_sheet_window) -> N
     window._file_changed(write_later(window, rel, "rent = $700\n"))
     assert not window.conflict_notice.isHidden()
 
-    window.save_copy_button.click()
+    window.conflict_notice.save_copy.click()
 
     copy = window.current[1]
     assert copy != rel
@@ -348,7 +348,7 @@ def test_sheet_reconciliation_copy_takes_the_edits_away_from_the_original(
     rel = saved_sheet(window)
     type_at_end(window, "food = $300\n")
     window._file_changed(write_later(window, rel, OUTSIDE))
-    window.save_copy_button.click()
+    window.conflict_notice.save_copy.click()
     assert window.current[1] != rel
     write_later(window, rel, SAVED)
 
@@ -391,7 +391,7 @@ def test_sheet_reconciliation_overwrites_a_bom_sheet_after_confirmation(
     window._file_changed(write_later(window, rel, BOM + "rent = $700\n"))
     assert not window.conflict_notice.isHidden()
 
-    window.overwrite_button.click()
+    window.conflict_notice.overwrite.click()
 
     assert window.store.read(rel) == "local edits\nrent = $900\n"
     assert window.conflict_notice.isHidden()
@@ -528,12 +528,16 @@ def test_drop_open_sheet_keeps_pending_edits_and_undo(window) -> None:
 def test_drop_directory_updates_inactive_sheet_and_note(window, warnings) -> None:
     store = window.store
     window.open_sheet(store.create_sheet("Work", "Plans", "plans"))
+    store.create_directory("Work", "Reports")
+    window.sidebar.expanded.add("Work/Reports")
     window.new_note()
     window.editor.insertPlainText("note")
     store.create_directory("", "Archive")
     window.sidebar.rebuild()
     window.sidebar.tree.dropped.emit((DIRECTORY, "Work"), (DIRECTORY, "Archive"), 0)
     assert window.workspace.active.directory == "Archive/Work"
+    assert "Archive/Work/Reports" in window.sidebar.expanded
+    assert "Work" not in window.sidebar.expanded
     assert window.workspace.history[-1] == "Archive/Work/Plans.txt"
     window.tabs.setCurrentIndex(1)
     assert window.current == (SHEET, "Archive/Work/Plans.txt")
@@ -554,7 +558,7 @@ def test_drop_with_conflict_keeps_pin_and_both_versions(window) -> None:
     assert not store.path("Work/Sheet.txt").exists()
     assert window.editor.toPlainText() == "mine"
     assert window.conflict_notice.isVisible()
-    window.reload_from_disk_button.click()
+    window.conflict_notice.reload.click()
 
 
 def test_rename_open_sheet_and_its_directory(window: MainWindow, monkeypatch) -> None:
@@ -569,6 +573,8 @@ def test_rename_open_sheet_and_its_directory(window: MainWindow, monkeypatch) ->
     window.open_sheet(plans)
     window.rename(work)
     assert window.current == (SHEET, "Home/Plans.txt")
+    assert "Home" in window.sidebar.expanded
+    assert "Work" not in window.sidebar.expanded
     assert window.workspace.history[-1] == "Home/Plans.txt"
     assert_external_edit_reloads(window, "Home/Plans.txt")
 
@@ -665,7 +671,7 @@ def test_copy_with_results(window: MainWindow) -> None:
 
 
 def test_rates_label_says_when_rates_are_updating_or_failed(window: MainWindow) -> None:
-    rates = window.rates
+    rates = window.rates.service
     rates.busy = True
     window._update_rates_label()
     assert window.rates_label.text() == window.t("rates_updating")

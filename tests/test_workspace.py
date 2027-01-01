@@ -4,11 +4,17 @@ import shutil
 
 import pytest
 
-from calculon.file_sync import Action, Conflict, Decision, decide
+from calculon.documents import EXTERNAL, HELP, NOTE, SHEET, TRASHED, Document
 from calculon.repositories import sessions
-from calculon.sessions import Session
-from calculon.storage import SheetStore, StorageError, create_file
-from calculon.workspace import EXTERNAL, HELP, NOTE, SHEET, TRASHED, Document, Workspace
+from calculon.repositories.files import StorageError, create_file
+from calculon.repositories.sheets import SheetStore
+from calculon.services.file_sync import Action, Conflict, Decision, decide
+from calculon.services.sessions import Session
+from calculon.services.workspace import Workspace
+
+
+def open_session(root, directory):
+    return Session(sessions.SessionRepository(root, directory))
 
 
 @pytest.fixture
@@ -53,7 +59,7 @@ def test_preview_replacement_and_independent_equal_files(workspace):
 
 
 def test_legacy_layout_migrates_notes_independently(workspace, tmp_path):
-    session = Session(workspace.store.root, tmp_path)
+    session = open_session(workspace.root, tmp_path)
     records = [
         {"kind": "note", "key": "old", "note": "first", "position": None, "future": True},
         None,
@@ -69,7 +75,7 @@ def test_legacy_layout_migrates_notes_independently(workspace, tmp_path):
     assert "second" not in session.path.read_text()
     assert sorted(p.read_text() for p in session.notes_dir.iterdir()) == ["first", "second"]
     again = Workspace(workspace.store)
-    reopened = Session(workspace.store.root, tmp_path)
+    reopened = open_session(workspace.root, tmp_path)
     assert reopened.restore(again, []).id == active.id
     assert reopened.expanded == {"Work"}
 
@@ -77,7 +83,7 @@ def test_legacy_layout_migrates_notes_independently(workspace, tmp_path):
 def test_restore_v1_7_1_tabs_and_draft(workspace, tmp_path):
     sheet = workspace.create_sheet("", "Welcome")
     workspace.create_directory("", "Work")
-    session = Session(workspace.root, tmp_path)
+    session = open_session(workspace.root, tmp_path)
     uid = "1eb78ce313254e089b9e585758ccde22"
     tabs = [
         {"kind": "sheet", "key": "Welcome.txt", "id": "7182464461ad401f90f7eec35e7ac361"},
@@ -99,15 +105,16 @@ def test_restore_v1_7_1_tabs_and_draft(workspace, tmp_path):
 
 
 def test_copying_sheets_recovers_notes_without_the_local_layout(workspace, tmp_path):
-    session = Session(workspace.root, tmp_path / "local")
+    session = open_session(workspace.root, tmp_path / "local")
     sheet = workspace.create_sheet("", "Budget")
     workspace.activate(workspace.sheet(sheet))
     workspace.activate(Document(NOTE, note="Train tickets\n2 × 850"))
     session.save(workspace, {"Work"})
 
     backup = shutil.copytree(workspace.root, tmp_path / "backup")
-    restored, sheets = Workspace.open(str(backup))
-    other = Session(restored.root, tmp_path / "other")
+    restored = Workspace(SheetStore(backup))
+    sheets = restored.prepare_sheets()
+    other = open_session(restored.root, tmp_path / "other")
     note = other.restore(restored, sheets)
     assert note is not None and note.note == "Train tickets\n2 × 850"
     assert restored.documents == [note]
@@ -129,7 +136,7 @@ def test_notes_stay_inside_the_sheets_directory(workspace, tmp_path):
         pytest.skip("Cannot create a directory link")
     other = outside / ("a" * 32 + ".txt")
     other.write_text("other directory")
-    session = Session(workspace.root, tmp_path)
+    session = open_session(workspace.root, tmp_path)
     assert session.restore(workspace, []) is None
     assert isinstance(session.read_error, OSError)
     workspace.activate(Document(NOTE, note="local"))
@@ -140,11 +147,11 @@ def test_notes_stay_inside_the_sheets_directory(workspace, tmp_path):
 
 @pytest.mark.parametrize("action", ["discard", "save", "edit", "clear and edit"])
 def test_sync_keeps_a_note_changed_on_another_device(workspace, tmp_path, action):
-    session = Session(workspace.root, tmp_path / "first")
+    session = open_session(workspace.root, tmp_path / "first")
     note = Document(NOTE, note="original")
     workspace.activate(note)
     session.save(workspace, set())
-    other = Session(workspace.root, tmp_path / "second")
+    other = open_session(workspace.root, tmp_path / "second")
     second = Workspace(workspace.store)
     remote = other.restore(second, [])
     assert remote.note == "original"
@@ -159,7 +166,9 @@ def test_sync_keeps_a_note_changed_on_another_device(workspace, tmp_path, action
         workspace.save_note(note, "Copy")
     session.save(workspace, set(), closing=note if action == "discard" else None)
     recovered = Workspace(workspace.store)
-    Session(workspace.root, tmp_path / "first").restore(recovered, workspace.store.all_sheets())
+    open_session(workspace.root, tmp_path / "first").restore(
+        recovered, workspace.store.all_sheets()
+    )
     expected = {"other device"}
     if action in ("edit", "clear and edit"):
         expected.add("local edit")
@@ -167,7 +176,7 @@ def test_sync_keeps_a_note_changed_on_another_device(workspace, tmp_path, action
 
 
 def test_reordering_and_closing_only_touch_relevant_notes(workspace, tmp_path, monkeypatch):
-    session = Session(workspace.store.root, tmp_path)
+    session = open_session(workspace.root, tmp_path)
     for label in ("one", "two"):
         workspace.activate(Document(NOTE, note=label))
     session.save(workspace, set())
@@ -187,12 +196,12 @@ def test_reordering_and_closing_only_touch_relevant_notes(workspace, tmp_path, m
 
 
 def test_damaged_layout_keeps_original_bytes_and_recovers_notes(workspace, tmp_path):
-    session = Session(workspace.store.root, tmp_path)
+    session = open_session(workspace.root, tmp_path)
     workspace.activate(Document(NOTE, note="keep"))
     session.save(workspace, set())
     session.path.write_bytes(b'{"tabs": [')
     restored = Workspace(workspace.store)
-    reopened = Session(workspace.store.root, tmp_path)
+    reopened = open_session(workspace.root, tmp_path)
     assert reopened.restore(restored, []).note == "keep"
     reopened.save(restored, set())
     assert [p.read_bytes() for p in tmp_path.glob("*.bak")] == [b'{"tabs": [']
@@ -202,7 +211,7 @@ def test_failed_layout_read_prevents_replacement(workspace, tmp_path, monkeypatc
     def fail(path):
         raise PermissionError("blocked")
 
-    session = Session(workspace.store.root, tmp_path)
+    session = open_session(workspace.root, tmp_path)
     session.path.write_text("original")
     with monkeypatch.context() as patch:
         patch.setattr(type(session.path), "read_bytes", fail)
@@ -243,13 +252,13 @@ def test_overwrite_applies_only_to_the_offered_version():
 
 
 def test_one_unreadable_note_does_not_hide_the_rest(workspace, tmp_path):
-    session = Session(workspace.store.root, tmp_path)
+    session = open_session(workspace.root, tmp_path)
     for label in ("damaged", "healthy"):
         workspace.activate(Document(NOTE, note=label))
     session.save(workspace, set())
     damaged = session.notes_dir / f"{workspace.documents[0].id}.txt"
     damaged.write_bytes(b"\xff")
-    reopened = Session(workspace.store.root, tmp_path)
+    reopened = open_session(workspace.root, tmp_path)
     restored = Workspace(workspace.store)
     healthy = reopened.restore(restored, [])
     assert healthy.note == "healthy"
@@ -257,7 +266,7 @@ def test_one_unreadable_note_does_not_hide_the_rest(workspace, tmp_path):
     reopened.save(restored, set(), closing=healthy)
     assert damaged.read_bytes() == b"\xff"
     again = Workspace(workspace.store)
-    assert Session(workspace.root, tmp_path).restore(again, []) is None
+    assert open_session(workspace.root, tmp_path).restore(again, []) is None
 
 
 def test_rename_directory_with_two_pending_notes(workspace):
@@ -288,12 +297,33 @@ def test_restore_frees_pending_note_without_losing_text(workspace, tmp_path):
     original = workspace.sheet(rel)
     assert workspace.read(original) == "original"
     workspace.activate(original)
-    Session(workspace.root, tmp_path).save(workspace, set())
+    open_session(workspace.root, tmp_path).save(workspace, set())
     restored = Workspace(workspace.store)
-    active = Session(workspace.root, tmp_path).restore(restored, [rel])
+    active = open_session(workspace.root, tmp_path).restore(restored, [rel])
     assert active.identity == (SHEET, rel)
     assert restored.owner(workspace.root / rel) is active
     assert restored.find(NOTE, note.id).note == "work in progress"
+
+
+def test_inaccessible_target_keeps_draft_but_direct_open_reports_error(
+    workspace, tmp_path, monkeypatch
+):
+    target = tmp_path / "offline.txt"
+    path_type = type(target)
+    stat = path_type.stat
+
+    def blocked(path, *args, **kwargs):
+        if path == target:
+            raise PermissionError("offline")
+        return stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(path_type, "stat", blocked)
+    with pytest.raises(PermissionError):
+        workspace.open_path(target)
+    draft = Document(NOTE, str(target), note="keep this")
+    assert workspace.reopen(draft, set())
+    assert draft.target == target
+    assert draft.note == "keep this"
 
 
 def test_reopen_mixed_tabs_keeps_one_owner_per_file(workspace, tmp_path):
@@ -302,7 +332,7 @@ def test_reopen_mixed_tabs_keeps_one_owner_per_file(workspace, tmp_path):
     workspace.trash(old)
     outside = tmp_path / "Outside.txt"
     outside.write_text("external")
-    session = Session(workspace.root, tmp_path)
+    session = open_session(workspace.root, tmp_path)
     records = [
         {"kind": SHEET, "key": sheet},
         {"kind": EXTERNAL, "key": str(workspace.root / sheet)},
@@ -331,11 +361,11 @@ def test_sheet_appears_at_an_unsaved_notes_path(workspace, tmp_path, restart):
     note = workspace.open_path(target)
     note.note = "keep this"
     workspace.activate(note)
-    Session(workspace.root, tmp_path).save(workspace, set())
+    open_session(workspace.root, tmp_path).save(workspace, set())
     target.write_text("separate file")
     if restart:
         workspace = Workspace(workspace.store)
-        note = Session(workspace.root, tmp_path).restore(workspace, [target.name])
+        note = open_session(workspace.root, tmp_path).restore(workspace, [target.name])
     sheet = workspace.sheet(target.name)
     workspace.activate(sheet)
     assert note.target is None

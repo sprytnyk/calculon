@@ -1,23 +1,19 @@
-from dataclasses import dataclass, field
 from pathlib import Path
-from uuid import uuid4
 
-from .repositories.files import ExternalFiles
-from .services.creation import CreationService
-from .storage import (
+from ..documents import (
     EXT,
-    SheetStore,
-    StorageError,
+    EXTERNAL,
+    HELP,
+    NOTE,
+    SHEET,
+    TRASHED,
+    Document,
+    inside,
     sheet_file_text,
 )
-
-NOTE = "note"
-EXTERNAL = "external"
-SHEET = "sheet"
-HELP = "help"
-TRASHED = "trashed"
-FILES = (SHEET, EXTERNAL)
-
+from ..repositories.files import ExternalFiles
+from ..repositories.sheets import SheetStore
+from .creation import CreationService
 
 WELCOME = (
     "# My first sheet\n"
@@ -28,47 +24,6 @@ WELCOME = (
     "20% off $80\n"
     "total\n"
 )
-
-
-def inside(key: str, rel: str) -> bool:
-    return key == rel or key.startswith(rel + "/")
-
-
-@dataclass(eq=False)
-class Document:
-    kind: str
-    key: str = ""
-    id: str = field(default_factory=lambda: uuid4().hex)
-    directory: str = ""
-    note: str = ""
-    position: int = 0
-    scroll: int = 0
-    preview: bool = False
-    disk_text: str | None = None
-    editor_text: str = ""
-
-    def __post_init__(self):
-        if self.kind == NOTE and not self.key:
-            self.key = self.id
-
-    @property
-    def identity(self) -> tuple[str, str]:
-        return self.kind, self.key
-
-    @property
-    def target(self) -> Path | None:
-        if self.kind not in (NOTE, EXTERNAL):
-            return None
-        path = Path(self.key)
-        return path if path.is_absolute() else None
-
-    def file_text(self, text: str, original: str | None) -> str:
-        if self.kind == EXTERNAL and original:
-            if "\r\n" in original:
-                text = text.replace("\n", "\r\n")
-            if original.startswith("\ufeff"):
-                return "\ufeff" + text
-        return sheet_file_text(text)
 
 
 class Workspace:
@@ -82,16 +37,11 @@ class Workspace:
         self.history: list[str] = []
         self.history_index = -1
 
-    @classmethod
-    def open(cls, directory: str) -> tuple[Workspace, list[str]]:
-        if not directory:
-            raise StorageError("no sheets directory chosen")
-        workspace = cls(SheetStore(Path(directory).expanduser()))
-        store = workspace.store
-        sheets = store.all_sheets()
-        if not sheets and not store.trashed() and not store.meta["order"]:
-            sheets = [workspace.create_sheet("", "Welcome", WELCOME)]
-        return workspace, sheets
+    def prepare_sheets(self) -> list[str]:
+        sheets = self.store.all_sheets()
+        if not sheets and not self.store.trashed() and not self.store.has_order:
+            sheets = [self.create_sheet("", "Welcome", WELCOME)]
+        return sheets
 
     def initial_sheet(self, sheets: list[str], last: str) -> tuple[Document, str] | None:
         for attempt in range(2):
@@ -133,16 +83,21 @@ class Workspace:
 
     def _detach_note(self, doc: Document) -> None:
         path = doc.target
-        if path and path.is_relative_to(self.root) and path.parent.is_dir():
-            doc.directory = (
-                path.parent.relative_to(self.root).as_posix() if path.parent != self.root else ""
-            )
+        if path and path.parent.is_relative_to(self.root):
+            directory = path.parent.relative_to(self.root).as_posix()
+            if self.store.is_directory(directory):
+                doc.directory = "" if directory == "." else directory
         doc.key = doc.id
 
     def _release_targets(self, destination: Path) -> None:
         for doc in self.documents:
             path = doc.target
-            if doc.kind == NOTE and path and path.is_relative_to(destination) and path.exists():
+            if (
+                doc.kind == NOTE
+                and path
+                and path.is_relative_to(destination)
+                and self.external.exists(path)
+            ):
                 self._detach_note(doc)
 
     def reopen(self, doc: Document, sheets: set[str]) -> bool:
@@ -150,7 +105,7 @@ class Workspace:
             if target := doc.target:
                 path = target.resolve()
                 doc.key = str(path)
-                if path.exists() or self.owner(path):
+                if self.external.exists(path) or self.owner(path):
                     self._detach_note(doc)
             else:
                 doc.key = doc.id
@@ -160,12 +115,11 @@ class Workspace:
             doc.preview = doc.preview and self._preview() is None
         elif doc.kind == EXTERNAL:
             target = doc.target
-            if not target or not target.is_file():
+            if not target or not self.external.is_file(target):
                 return False
             doc.kind, doc.key = self.file_identity(target.resolve())
         elif doc.kind == TRASHED:
-            key = Path(doc.key)
-            if key.is_absolute() or ".." in key.parts or not (self.store.trash_dir / key).is_file():
+            if not self.store.has_trashed_file(doc.key):
                 return False
         elif doc.kind == HELP:
             doc.key = ""
@@ -189,7 +143,7 @@ class Workspace:
     def sheet(self, rel: str, *, preview: bool = False) -> Document:
         path = self.store.path(rel)
         doc = self.owner(path)
-        if doc and doc.kind == NOTE and path.is_file():
+        if doc and doc.kind == NOTE and self.store.is_file(rel):
             self._detach_note(doc)
             doc = None
         return doc or Document(SHEET, self.store.rel(path), preview=preview)
@@ -198,12 +152,20 @@ class Workspace:
         path = path.resolve()
         if doc := self.owner(path):
             return doc
-        try:
-            path.stat()
-        except FileNotFoundError:
+        if not self.external.exists(path, strict=True):
             return Document(NOTE, str(path))
         kind, key = self.file_identity(path)
         return Document(kind, key)
+
+    def is_file(self, doc: Document) -> bool:
+        if doc.kind == EXTERNAL:
+            return self.external.is_file(Path(doc.key))
+        return self.store.is_file(doc.key)
+
+    def writable(self, doc: Document) -> bool:
+        if doc.kind == EXTERNAL:
+            return self.external.writable(Path(doc.key))
+        return self.store.writable(doc.key)
 
     def read(self, doc: Document) -> str:
         if doc.kind == EXTERNAL:
@@ -243,13 +205,15 @@ class Workspace:
         if forward:
             indices = range(self.history_index + 1, len(self.history))
         else:
-            on_sheet = self.active and self.active.kind == SHEET
-            indices = range(self.history_index - 1 if on_sheet else self.history_index, -1, -1)
+            start = self.history_index
+            if self.active and self.active.kind == SHEET:
+                start -= 1
+            indices = range(start, -1, -1)
         for index in indices:
             key = self.history[index]
             if self.active and self.active.identity == (SHEET, key):
                 continue
-            if self.store.path(key).is_file():
+            if self.store.is_file(key):
                 yield index, key
 
     def move_tab(self, start: int, end: int) -> None:
@@ -320,7 +284,7 @@ class Workspace:
         self._remove_under(TRASHED, name)
         if active and active.kind == TRASHED and active.key.startswith(name + "/"):
             return rel + active.key[len(name) :]
-        if rel.endswith(EXT) and self.store.path(rel).is_file():
+        if rel.endswith(EXT) and self.store.is_file(rel):
             return rel
         return None
 

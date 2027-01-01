@@ -1,5 +1,5 @@
-from .engine.numbers import separators
-from .paths import HELP_DIR
+from ..engine.numbers import separators
+from ..paths import HELP_DIR
 
 
 def read_help(language: str, number_style: str) -> str:

@@ -3,8 +3,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
 
-from .storage import SheetChangedError, writable
-from .workspace import Document, Workspace
+from ..documents import Document
+from ..repositories.files import SheetChangedError
+from .workspace import Workspace
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +30,10 @@ class Decision(Enum):
 class Conflict:
     disk_text: str | None
     error: str = ""
+
+    @property
+    def readable(self) -> bool:
+        return self.disk_text is not None
 
 
 def decide(
@@ -57,6 +62,16 @@ class SyncResult:
     decision: Decision
     disk: str | None
     read_error: OSError | UnicodeDecodeError | None = None
+
+    def next_conflict(self, previous: Conflict | None) -> Conflict | None:
+        if self.decision == Decision.CHANGED_AGAIN:
+            return Conflict(self.disk)
+        if self.decision != Decision.CONFLICT:
+            return None
+        readable = self.disk is not None
+        if previous and previous.readable == readable:
+            return previous
+        return Conflict(self.disk)
 
 
 class FileSyncService:
@@ -96,6 +111,6 @@ class FileSyncService:
         sheet.disk_text = disk
         sheet.editor_text = text
         try:
-            return disk is not None and not writable(self.workspace.path(sheet))
+            return disk is not None and not self.workspace.writable(sheet)
         except OSError:
             return True

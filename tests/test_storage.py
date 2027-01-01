@@ -7,8 +7,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from calculon import storage
-from calculon.storage import SheetStore, StorageError
+from calculon.repositories import files
+from calculon.repositories.files import StorageError
+from calculon.repositories.sheets import SheetStore
 
 
 def names(nodes):
@@ -84,7 +85,7 @@ def test_create_sheet_skips_a_broken_symlink(tmp_path: Path) -> None:
 
 def test_failed_create_sheet_leaves_no_sheet_or_temp_file(tmp_path, monkeypatch) -> None:
     store = SheetStore(tmp_path)
-    monkeypatch.setattr(storage.os, "replace", Mock(side_effect=OSError(errno.ENOSPC, "disk full")))
+    monkeypatch.setattr(files.os, "replace", Mock(side_effect=OSError(errno.ENOSPC, "disk full")))
 
     with pytest.raises(OSError, match="disk full"):
         store.create_sheet(name="Notes", text="mine")
@@ -106,8 +107,8 @@ def test_write_retries_windows_replace_errors(tmp_path, monkeypatch, winerror) -
 
     replacement = Mock(side_effect=replace)
     sleep = Mock()
-    monkeypatch.setattr(storage.os, "replace", replacement)
-    monkeypatch.setattr(storage.time, "sleep", sleep)
+    monkeypatch.setattr(files.os, "replace", replacement)
+    monkeypatch.setattr(files.time, "sleep", sleep)
 
     store.write(rel, "2 + 2")
 
@@ -126,8 +127,8 @@ def test_failed_write_preserves_file_and_cleans_up(tmp_path, monkeypatch, winerr
         error.winerror = winerror
     replacement = Mock(side_effect=error)
     sleep = Mock()
-    monkeypatch.setattr(storage.os, "replace", replacement)
-    monkeypatch.setattr(storage.time, "sleep", sleep)
+    monkeypatch.setattr(files.os, "replace", replacement)
+    monkeypatch.setattr(files.time, "sleep", sleep)
 
     with pytest.raises(PermissionError) as caught:
         store.write(rel, "2 + 2")
@@ -160,7 +161,7 @@ def test_write_retries_real_windows_replace_errors(tmp_path, monkeypatch) -> Non
                 raise
 
         replacement = Mock(side_effect=replace)
-        monkeypatch.setattr(storage.os, "replace", replacement)
+        monkeypatch.setattr(files.os, "replace", replacement)
         store.write(rel, "2 + 2")
 
     assert replacement.call_count == 2
@@ -222,6 +223,19 @@ def test_reorder_and_move(tmp_path: Path) -> None:
     assert names(store.tree().children) == ["F", "C", "B"]
     with pytest.raises(StorageError):
         store.move(directory, directory)
+
+
+def test_dotted_directory_keeps_its_name_when_moved_and_trashed(tmp_path):
+    store = SheetStore(tmp_path)
+    directory = store.create_directory(name="2026.12")
+    store.create_sheet(directory, "Expenses", "25")
+    archive = store.create_directory(name="Archive")
+    moved = store.move(directory, archive)
+    assert moved == "Archive/2026.12"
+    key = store.trash(moved)
+    assert key == "2026.12"
+    assert store.restore(key) == moved
+    assert store.read(f"{moved}/Expenses.txt") == "25"
 
 
 def test_order_survives_reload(tmp_path: Path) -> None:

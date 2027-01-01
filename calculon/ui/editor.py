@@ -40,15 +40,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..engine import Config, FormatOptions, RateTable, SheetResult, evaluate_sheet
-from ..engine.diagnostics import Diagnostic
-from ..engine.numbers import number_sample
-from ..engine.sheet import INPUT_WARNINGS
-from ..services.completion import KIND_ORDER as KIND_ORDER
+from ..engine import Config, FormatOptions, RateTable, SheetResult
+from ..services.calculation import CalculationService
 from ..services.completion import CompletionService
-from ..spelling import SpellChecker, words
-from ..translations import tr
-from . import icons, vim
+from ..services.spelling import SpellChecker, words
+from . import icons
 from .editor_widgets import (
     KIND_ROLE,
     NO_WORD,
@@ -60,9 +56,10 @@ from .editor_widgets import (
     text_offsets,
 )
 from .theme import Theme
+from .vim import EditorKeys
 
 if TYPE_CHECKING:
-    from side_vim import Mode
+    from side_vim import VimMode
 
 WORD_RE = re.compile(r"[^\W\d_][\w]*$")
 LINE_NUMBER_RE = re.compile(r"(?<![\w.,])\d+$")
@@ -89,10 +86,6 @@ def block_text_and_index(cursor: QTextCursor) -> tuple[str, int]:
     if block.length() != len(text) + 1:
         index = bisect_left(text_offsets(text), index)
     return text, index
-
-
-def visible_tooltip() -> str:
-    return QToolTip.text() if QToolTip.isVisible() else ""
 
 
 def fit_menu(click: QPoint, size: QSize, screen: QRect) -> QPoint:
@@ -150,20 +143,10 @@ class SheetEdit(QPlainTextEdit):
         super().__init__(parent)
         self.theme = theme
         self.plain_mode = plain_mode
-        self.rates = RateTable()
-        self.config = Config()
-        self.opts = FormatOptions()
-        self.result: SheetResult | None = None
+        self.calculation = CalculationService()
         self.results_width = 260
         self.show_line_numbers = True
-        self._last_text: str | None = None
-        self.vim = None
-        self._vim_pending = ""
-        self._vim_insert_start: QTextCursor | None = None
-        self._vim_last_cursor: QTextCursor | None = None
-        self._cursor_hint: tuple[int, str] | None = None
-        self._tooltip_before_k: str | None = None
-        self._k_down: tuple[int, str] | None = None
+        self._vim_keys: EditorKeys | None = None
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.setVerticalScrollBar(SheetScrollBar(self))
         self.setTabChangesFocus(False)
@@ -203,7 +186,6 @@ class SheetEdit(QPlainTextEdit):
         popup.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         popup.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.completion = completion if completion is not None else CompletionService()
-        self._variables: list[str] = []
         self.spell: SpellChecker | None = None
         self.menu_actions: dict[str, QAction] = {}
         self.spell_texts = {
@@ -236,7 +218,7 @@ class SheetEdit(QPlainTextEdit):
         doc.setDefaultFont(self.font())
         self.highlighter.spans = []
         self.highlighter.typing = NO_WORD
-        self._last_text = None
+        self.calculation.clear()
         self.results.clear_selection()
         self.setDocument(doc)
         self._set_tab_width()
@@ -262,184 +244,28 @@ class SheetEdit(QPlainTextEdit):
         self._refresh_spelling()
 
     def _refresh_spelling(self) -> None:
-        on = self.spell is not None and not self.isReadOnly()
-        check = self.spell.check if on and self.spell is not None else None
+        check = self.spell.check if self.spell is not None and not self.isReadOnly() else None
         if check is None and self.highlighter.check is None:
             return
         self.highlighter.check = check
-        self.highlighter.typing = self._typing_word() if on else NO_WORD
-        self.blockSignals(True)
-        try:
+        self.highlighter.typing = self._typing_word() if check is not None else NO_WORD
+        with QSignalBlocker(self):
             self.highlighter.rehighlight()
-        finally:
-            self.blockSignals(False)
+
+    @property
+    def vim(self) -> VimMode | None:
+        return self._vim_keys.vim if self._vim_keys else None
 
     def set_vim(self, on: bool) -> None:
-        if self.vim is None and not on:
-            return
-        if self.vim is None:
-            from side_vim import VimMode
-
-            self.vim = VimMode(self)
-            self.vim.clipboard = True
-            self.vim.escape_hook = self._vim_escape
-            self.vim.search_hook = self.vim_search.emit
-            self.vim.command_hook = self.vim_command.emit
-            self.vim.window_hook = self.vim_window.emit
-            self.vim.spell_hook = self._vim_spell
-            self.vim.mode_changed.connect(self._vim_mode_changed)
-            self.vim.pending_changed.connect(self.vim_pending_changed)
-            self.vim.pending_changed.connect(self._remember_vim_pending)
-            self.installEventFilter(self)
-            self._completer.popup().installEventFilter(self)
-            self.results.installEventFilter(self)
-        if self.vim.enabled != on:
-            self.vim.set_enabled(on)
+        if self._vim_keys is None:
             if not on:
-                self._clear_pending_hint_key()
-                self._clear_vim_insert_start()
-                if self.results.hasFocus():
-                    self.setFocus()
-        self.vim_mode_changed.emit(vim.label(self.vim.mode) if on else "")
-
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        event_type = event.type()
-        if watched is self.results and event_type == QEvent.Type.ToolTip and self.results.toolTip():
-            self._cursor_hint = None
-        if watched is self and event_type == QEvent.Type.FocusOut:
-            self._clear_pending_hint_key()
-        if watched is self and isinstance(event, QKeyEvent):
-            if event_type == QEvent.Type.KeyRelease and self._k_down is not None:
-                k_key, tooltip = self._k_down
-                if event.key() == k_key and not event.isAutoRepeat():
-                    self._clear_pending_hint_key()
-                    self._toggle_cursor_hint(tooltip)
-                    self._update_typing()
-                    return True
-            elif (
-                event_type in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
-                and event.text() != "K"
-                and not Qt.Key.Key_Shift <= event.key() <= Qt.Key.Key_ScrollLock
-            ):
-                self._clear_pending_hint_key()
-        if (
-            event_type in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
-            and (watched is self or watched is self._completer.popup())
-            and self.vim_on()
-            and isinstance(event, QKeyEvent)
-            and self._handle_vim_key(watched, event)
-        ):
-            return True
-        return super().eventFilter(watched, event)
-
-    def _handle_vim_key(self, watched: QObject, event: QKeyEvent) -> bool:
-        from side_vim import Mode
-
-        key = vim.mapped_key(event, self.vim)
-        mode = self.vim.mode
-        pressed = event.type() == QEvent.Type.KeyPress
-        if mode is Mode.NORMAL and key == "<C-w>" and event.isAutoRepeat():
-            event.accept()
-            return True
-        if event.modifiers() == Qt.KeyboardModifier.ShiftModifier:
-            if event.key() in (Qt.Key.Key_Comma, Qt.Key.Key_Less):
-                key = "<"
-            elif event.key() in (Qt.Key.Key_Period, Qt.Key.Key_Greater):
-                key = ">"
-        visual = mode in (Mode.VISUAL, Mode.VISUAL_LINE)
-        if visual and not self._vim_pending and key in ("<", ">"):
-            event.accept()
-            if pressed:
-                self.vim_indent.emit(key == ">")
-            return True
-        if mode is Mode.INSERT and key in ("<C-u>", "<C-w>"):
-            event.accept()
-            if pressed:
-                self._delete_vim_insert(word=key == "<C-w>")
-            return True
-        if watched is not self or mode is not Mode.NORMAL:
-            return False
-        if key in ("t", "T") and re.fullmatch(r"[0-9]*g", self._vim_pending):
-            event.accept()
-            if pressed:
-                digits = self._vim_pending[:-1]
-                self.vim.normal()
-                self.vim_tab.emit(key == "t", int(digits) if digits else None)
-            return True
-        if self._vim_pending:
-            return False
-        if key in ("<C-o>", "<C-i>"):
-            event.accept()
-            if pressed:
-                self.vim_sheet_history.emit(key == "<C-i>")
-            return True
-        if event.text() != "K":
-            return False
-        if not event.isAutoRepeat():
-            if pressed:
-                before, self._tooltip_before_k = self._tooltip_before_k, None
-                shown = visible_tooltip() if before is None else before
-                self._k_down = event.key(), shown
-            else:
-                self._tooltip_before_k = visible_tooltip()
-        return pressed
-
-    def _vim_mode_changed(self, mode: Mode) -> None:
-        from side_vim import Mode
-
-        self._clear_pending_hint_key()
-        self._clear_vim_insert_start()
-        if mode is Mode.INSERT:
-            self._track_vim_insert_start()
-        self.vim_mode_changed.emit(vim.label(mode))
-        self._update_typing()
-
-    def _clear_vim_insert_start(self) -> None:
-        self._vim_insert_start = None
-        self._vim_last_cursor = None
-
-    def _track_vim_insert_start(self) -> None:
-        cursor = self.textCursor()
-        last = self._vim_last_cursor
-        if (
-            last is None
-            or cursor.document() != last.document()
-            or cursor.position() != last.position()
-        ):
-            start = QTextCursor(cursor)
-            start.clearSelection()
-            start.setKeepPositionOnInsert(True)
-            self._vim_insert_start = start
-        self._vim_last_cursor = cursor
-
-    def _remember_vim_pending(self, text: str) -> None:
-        self._vim_pending = text
+                return
+            self._vim_keys = EditorKeys(self, self._completer.popup())
+        self._vim_keys.set_enabled(on)
 
     def dismiss_cursor_hint(self) -> None:
-        if self._cursor_hint is not None and QToolTip.text() == self._cursor_hint[1]:
-            QToolTip.hideText()
-        self._cursor_hint = None
-
-    def _clear_pending_hint_key(self) -> None:
-        self._k_down = None
-        self._tooltip_before_k = None
-
-    def _toggle_cursor_hint(self, visible_text: str) -> None:
-        cursor = self.textCursor()
-        pos = self.cursorRect().center()
-        if self._cursor_hint is not None and visible_text == self._cursor_hint[1]:
-            text = visible_text
-        else:
-            text = self.hint_at(pos) or self.result_warning(cursor.blockNumber())
-        if not text:
-            return
-        if visible_text == text:
-            QToolTip.hideText()
-            self._cursor_hint = None
-            return
-        viewport = self.viewport()
-        QToolTip.showText(viewport.mapToGlobal(pos), text, viewport)
-        self._cursor_hint = cursor.position(), text
+        if self._vim_keys:
+            self._vim_keys.dismiss_cursor_hint()
 
     def vim_on(self) -> bool:
         return self.vim is not None and self.vim.enabled
@@ -453,20 +279,12 @@ class SheetEdit(QPlainTextEdit):
 
     def vim_reset(self) -> None:
         if self.vim_on():
-            self._clear_pending_hint_key()
-            self.vim.set_enabled(True)
+            self._vim_keys.reset()
 
     def vim_accept_search(self, text: str, forward: bool) -> None:
         if self.vim_on():
             self.vim.normal()
             self.vim.set_search(text, forward)
-
-    def _vim_escape(self) -> bool:
-        popup = self._completer.popup()
-        if popup.isVisible():
-            popup.hide()
-            return True
-        return False
 
     def setReadOnly(self, read_only: bool) -> None:
         changed = read_only != self.isReadOnly()
@@ -484,20 +302,12 @@ class SheetEdit(QPlainTextEdit):
                 return cur.blockNumber(), start
         return NO_WORD
 
-    def _rehighlight_blocks(self, *numbers: int) -> None:
-        doc = self.document()
-        self.blockSignals(True)
-        try:
-            for n in set(numbers):
-                block = doc.findBlockByNumber(n)
-                if n >= 0 and block.isValid():
-                    self.highlighter.rehighlightBlock(block)
-        finally:
-            self.blockSignals(False)
+    @property
+    def result(self) -> SheetResult | None:
+        return self.calculation.result
 
     def set_engine(self, rates: RateTable, config: Config, opts: FormatOptions) -> None:
-        self.rates, self.config, self.opts = rates, config, opts
-        self._last_text = None
+        self.calculation.configure(rates, config, opts)
         self.recalculate()
 
     def set_plain_mode(self, on: bool) -> None:
@@ -512,10 +322,8 @@ class SheetEdit(QPlainTextEdit):
             QToolTip.hideText()
             self.dismiss_cursor_hint()
             self.results.clear_selection()
-            self.result = None
+            self.calculation.clear()
             self.results.refresh_tooltip()
-            self._last_text = None
-            self._variables = []
             self.highlighter.spans.clear()
             with QSignalBlocker(self):
                 self.highlighter.rehighlight()
@@ -561,45 +369,19 @@ class SheetEdit(QPlainTextEdit):
     def recalculate(self) -> None:
         if self.plain_mode:
             return
-        text = sheet_text(self.document())
-        if text == self._last_text:
+        result = self.calculation.evaluate(sheet_text(self.document()))
+        if result is None:
             return
-        self._last_text = text
-        self.result = evaluate_sheet(text, self.rates, self.config, self.opts)
-        old = self.highlighter.spans
-        new = [line.spans for line in self.result.lines]
-        self.highlighter.spans = new
-        doc = self.document()
-        self.blockSignals(True)
-        try:
-            for n, spans in enumerate(new):
-                if n >= len(old) or old[n] != spans:
-                    block = doc.findBlockByNumber(n)
-                    if block.isValid():
-                        self.highlighter.rehighlightBlock(block)
-        finally:
-            self.blockSignals(False)
-        self._variables = self.result.variables
+        self.highlighter.update_spans(result.lines)
         self.results.refresh_tooltip()
         self.results.update()
-        self.evaluated.emit(self.result)
+        self.evaluated.emit(result)
 
     def result_text(self, block_number: int) -> str:
-        if self.result is None or not 0 <= block_number < len(self.result.lines):
-            return ""
-        return self.result.lines[block_number].text
+        return self.calculation.answer(block_number)
 
     def result_warning(self, block_number: int) -> str:
-        if self.result is None or not 0 <= block_number < len(self.result.lines):
-            return ""
-        diagnostic = self.result.lines[block_number].diagnostic
-        return self._diagnostic_text(diagnostic) if diagnostic is not None else ""
-
-    def _diagnostic_text(self, diagnostic: Diagnostic) -> str:
-        template = tr(self.opts.lang, diagnostic.template)
-        if diagnostic == INPUT_WARNINGS["invalid_number"]:
-            return diagnostic.render(template, sample=number_sample(self.opts.number_style))
-        return diagnostic.render(template)
+        return self.calculation.warning(block_number)
 
     def current_result(self) -> str:
         return self.result_text(self.textCursor().blockNumber())
@@ -609,13 +391,7 @@ class SheetEdit(QPlainTextEdit):
         self.ensureCursorVisible()
 
     def text_with_results(self) -> str:
-        lines = sheet_text(self.document()).split("\n")
-        width = max((len(line) for line in lines), default=0)
-        out = []
-        for n, line in enumerate(lines):
-            res = self.result_text(n)
-            out.append(f"{line.ljust(width)}  = {res}" if res else line)
-        return "\n".join(out)
+        return self.calculation.text_with_results(sheet_text(self.document()))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -639,20 +415,18 @@ class SheetEdit(QPlainTextEdit):
             self.results.update(0, rect.y(), self.results.width(), rect.height())
             self.gutter.update(0, rect.y(), self.gutter.width(), rect.height())
 
-    def _update_typing(self) -> None:
+    def update_typing(self) -> None:
         if self.highlighter.check is None:
             return
         old, new = self.highlighter.typing, self._typing_word()
         if new != old:
             self.highlighter.typing = new
-            self._rehighlight_blocks(old[0], new[0])
+            self.highlighter.rehighlight_blocks({old[0], new[0]})
 
     def _cursor_moved(self) -> None:
-        if self.vim_on() and self.vim_insert():
-            self._track_vim_insert_start()
-        if self._cursor_hint is not None and self.textCursor().position() != self._cursor_hint[0]:
-            self.dismiss_cursor_hint()
-        self._update_typing()
+        if self._vim_keys:
+            self._vim_keys.cursor_moved()
+        self.update_typing()
         sel = QTextEdit.ExtraSelection()
         sel.format.setBackground(QColor(self.theme.current_line))
         sel.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
@@ -841,18 +615,9 @@ class SheetEdit(QPlainTextEdit):
             return ""
         cur = self.cursorForPosition(pos)
         block = cur.block()
-        n = block.blockNumber()
-        if n >= len(self.result.lines):
-            return ""
         at = cur.positionInBlock()
-        line = self.result.lines[n]
-        hints = [
-            (start, end, self._diagnostic_text(INPUT_WARNINGS[kind]))
-            for start, end, kind in line.spans
-            if kind in INPUT_WARNINGS
-        ]
         offsets = text_offsets(block.text())
-        for start, end, text in hints + line.hints:
+        for start, end, text in self.calculation.hints(block.blockNumber()):
             if end >= len(offsets):
                 continue
             left, right = offsets[start], offsets[end]
@@ -921,7 +686,7 @@ class SheetEdit(QPlainTextEdit):
             block = block.next()
         return starts
 
-    def _vim_spell(self, command: str, count: int | None) -> None:
+    def vim_spell(self, command: str, count: int | None) -> None:
         if command in ("]s", "[s"):
             self._jump_misspelled(command == "]s", count or 1)
             return
@@ -1027,7 +792,6 @@ class SheetEdit(QPlainTextEdit):
 
     def viewportEvent(self, event: QEvent) -> bool:
         if event.type() == QEvent.Type.ToolTip:
-            self._cursor_hint = None
             text = self.hint_at(event.pos())
             if text:
                 QToolTip.showText(event.globalPos(), text, self.viewport())
@@ -1035,29 +799,6 @@ class SheetEdit(QPlainTextEdit):
                 QToolTip.hideText()
             return True
         return super().viewportEvent(event)
-
-    def _delete_vim_insert(self, *, word: bool) -> None:
-        self._completer.popup().hide()
-        if self.isReadOnly():
-            return
-        cursor = self.textCursor()
-        if cursor.hasSelection() or cursor.atBlockStart():
-            self.delete_to_line_edge(forward=False)
-            return
-
-        position = cursor.position()
-        start = cursor.block().position()
-        if word:
-            cursor.setPosition(start, QTextCursor.MoveMode.KeepAnchor)
-            start = position - vim.previous_word_width(cursor.selectedText())
-            cursor.setPosition(position)
-        if self._vim_insert_start is not None:
-            insert_start = self._vim_insert_start.position()
-            if start < insert_start < position:
-                start = insert_start
-        cursor.setPosition(start, QTextCursor.MoveMode.KeepAnchor)
-        cursor.removeSelectedText()
-        self.setTextCursor(cursor)
 
     def delete_to_line_edge(self, forward: bool) -> None:
         if self.isReadOnly():
@@ -1127,7 +868,8 @@ class SheetEdit(QPlainTextEdit):
             popup.hide()
             return
         self._words.clear()
-        for word, kind in self.completion.suggestions(prefix, self._variables):
+        variables = self.result.variables if self.result is not None else []
+        for word, kind in self.completion.suggestions(prefix, variables):
             item = QStandardItem(word)
             item.setData(kind, KIND_ROLE)
             self._words.appendRow(item)

@@ -5,7 +5,7 @@ import pytest
 from calculon.engine import FormatOptions, evaluate_sheet
 from calculon.engine.interpreter import FUNCTIONS, ROUNDERS
 from calculon.engine.numbers import NUMBER_STYLES, number_sample
-from calculon.help_sheet import read_help
+from calculon.repositories.help import read_help
 from tests.engine_data import CONFIG, RATES
 
 

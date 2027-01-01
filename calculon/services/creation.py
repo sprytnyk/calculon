@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from ..storage import SheetStore
+from ..documents import inside
+from ..repositories.sheets import SheetStore
 
 
 class CreationService:
@@ -21,11 +22,12 @@ class CreationService:
         return self._path.rpartition("/")[0] if self._is_sheet else self._path
 
     def relocate(self, old: str, new: str | None) -> None:
-        if self._path == old or self._path.startswith(old + "/"):
-            if new is None:
-                self.select_directory(old.rpartition("/")[0])
-            else:
-                self._path = new + self._path[len(old) :]
+        if not inside(self._path, old):
+            return
+        if new is None:
+            self.select_directory(old.rpartition("/")[0])
+        else:
+            self._path = new + self._path[len(old) :]
 
     def destination(self, directory: str | None = None) -> str:
         if directory is None:

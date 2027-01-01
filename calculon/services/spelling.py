@@ -1,16 +1,13 @@
-import codecs
-import ctypes
 import logging
-import os
 import re
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from functools import cache
 from pathlib import Path
 from typing import Protocol
 
-from .repositories.words import WordRepository
+from ..repositories import hunspell
+from ..repositories.words import WordRepository
 
 log = logging.getLogger(__name__)
 
@@ -19,17 +16,6 @@ AUTOMATIC_SPELLING = "auto"
 DICTIONARY_LOCALES = {
     "en": ENGLISH_SPELLINGS,
     "uk": ("uk-UA", "uk"),
-}
-LIBRARIES = {
-    "linux": ("libhunspell-1.7.so.0", "libhunspell-1.7.so", "libhunspell.so"),
-    "darwin": (
-        "/opt/homebrew/lib/libhunspell-1.7.0.dylib",
-        "/opt/homebrew/lib/libhunspell-1.7.dylib",
-        "/usr/local/lib/libhunspell-1.7.0.dylib",
-        "/usr/local/lib/libhunspell-1.7.dylib",
-        "/opt/local/lib/libhunspell-1.7.0.dylib",
-        "/opt/local/lib/libhunspell-1.7.dylib",
-    ),
 }
 APT_PACKAGES = {"library": "libhunspell-1.7-0", "en": "hunspell-en-us", "uk": "hunspell-uk"}
 EXTRA_WORDS = frozenset({"Kyiv", "Calculon", "Soulver"})
@@ -42,77 +28,6 @@ NOT_PROSE = re.compile(r"\S+://\S+|\bwww\.\S+|\S+@\S+\.\S+|(?:~|\.{1,2})?/\S+")
 
 def platform_key() -> str:
     return sys.platform
-
-
-def dictionary_dirs() -> list[Path]:
-    dirs = [Path(p) for p in os.environ.get("DICPATH", "").split(os.pathsep) if p]
-    home = Path.home()
-    if platform_key() == "darwin":
-        dirs += [
-            home / "Library" / "Spelling",
-            Path("/Library/Spelling"),
-            Path("/opt/homebrew/share/hunspell"),
-            Path("/usr/local/share/hunspell"),
-            Path("/opt/local/share/hunspell"),
-        ]
-    else:
-        dirs += [
-            home / ".local" / "share" / "hunspell",
-            Path("/usr/share/hunspell"),
-            Path("/usr/share/myspell"),
-            Path("/usr/share/myspell/dicts"),
-            Path("/usr/local/share/hunspell"),
-        ]
-    return dirs
-
-
-def hunspell_dictionaries(locales: Iterable[str], dirs: Iterable[Path]) -> dict[str, str]:
-    names = {locale: locale.replace("-", "_") for locale in locales}
-    found: dict[str, str] = {}
-    for directory in dirs:
-        for locale, name in names.items():
-            if locale in found:
-                continue
-            base = directory / name
-            if base.with_suffix(".aff").is_file() and base.with_suffix(".dic").is_file():
-                found[locale] = str(base)
-    return found
-
-
-@cache
-def load_library() -> ctypes.CDLL | None:
-    from ctypes.util import find_library
-
-    names = list(LIBRARIES.get(platform_key(), ()))
-    for short in ("hunspell-1.7", "hunspell"):
-        if found := find_library(short):
-            names.append(found)
-    for name in names:
-        try:
-            lib = ctypes.CDLL(name)
-        except OSError:
-            continue
-        _declare(lib)
-        log.info("spell check: using %s", name)
-        return lib
-    return None
-
-
-def _declare(lib: ctypes.CDLL) -> None:
-    handle, text = ctypes.c_void_p, ctypes.c_char_p
-    words = ctypes.POINTER(ctypes.POINTER(ctypes.c_char_p))
-    lib.Hunspell_create.argtypes = [text, text]
-    lib.Hunspell_create.restype = handle
-    lib.Hunspell_destroy.argtypes = [handle]
-    lib.Hunspell_destroy.restype = None
-    lib.Hunspell_get_dic_encoding.argtypes = [handle]
-    lib.Hunspell_get_dic_encoding.restype = text
-    lib.Hunspell_spell.argtypes = [handle, text]
-    lib.Hunspell_spell.restype = ctypes.c_int
-    lib.Hunspell_suggest.argtypes = [handle, words, text]
-    lib.Hunspell_suggest.restype = ctypes.c_int
-    lib.Hunspell_free_list.argtypes = [handle, words, ctypes.c_int]
-    lib.Hunspell_free_list.restype = None
 
 
 @dataclass
@@ -154,8 +69,9 @@ class Status:
 
 def probe() -> Status:
     locales = [locale for group in DICTIONARY_LOCALES.values() for locale in group]
-    if platform_key() == "win32":
-        from . import windows_spelling
+    platform = platform_key()
+    if platform == "win32":
+        from ..repositories import windows_spelling
 
         try:
             tags = windows_spelling.supported_tags(locales)
@@ -163,8 +79,8 @@ def probe() -> Status:
             log.info("spell check: %s", exc)
             return Status(library=False)
         return Status(library=True, dictionaries={tag: tag for tag in tags})
-    dictionaries = hunspell_dictionaries(locales, dictionary_dirs())
-    return Status(library=load_library() is not None, dictionaries=dictionaries)
+    dictionaries = hunspell.hunspell_dictionaries(locales, hunspell.dictionary_dirs(platform))
+    return Status(library=hunspell.load_library(platform) is not None, dictionaries=dictionaries)
 
 
 class Dictionary(Protocol):
@@ -176,52 +92,15 @@ class Dictionary(Protocol):
 
 
 def open_dictionary(source: str) -> Dictionary:
-    if platform_key() == "win32":
-        from . import windows_spelling
+    platform = platform_key()
+    if platform == "win32":
+        from ..repositories import windows_spelling
 
         return windows_spelling.WindowsDictionary(source)
-    lib = load_library()
+    lib = hunspell.load_library(platform)
     if lib is None:
         raise OSError("no Hunspell library")
-    return HunspellDictionary(lib, Path(source))
-
-
-class HunspellDictionary:
-    def __init__(self, lib: ctypes.CDLL, base: Path):
-        self._lib = lib
-        aff, dic = base.with_suffix(".aff"), base.with_suffix(".dic")
-        self._handle = lib.Hunspell_create(os.fsencode(aff), os.fsencode(dic))
-        if not self._handle:
-            raise OSError(f"Hunspell could not load {base}")
-        raw = lib.Hunspell_get_dic_encoding(self._handle) or b"UTF-8"
-        try:
-            self.encoding = codecs.lookup(raw.decode("ascii", "replace")).name
-        except LookupError:
-            self.encoding = "utf-8"
-
-    def check(self, word: str) -> bool:
-        try:
-            raw = word.encode(self.encoding)
-        except UnicodeEncodeError:
-            return True
-        return self._lib.Hunspell_spell(self._handle, raw) != 0
-
-    def suggest(self, word: str) -> list[str]:
-        try:
-            raw = word.encode(self.encoding)
-        except UnicodeEncodeError:
-            return []
-        out = ctypes.POINTER(ctypes.c_char_p)()
-        n = self._lib.Hunspell_suggest(self._handle, ctypes.byref(out), raw)
-        try:
-            return [out[i].decode(self.encoding, "replace") for i in range(n)]
-        finally:
-            self._lib.Hunspell_free_list(self._handle, ctypes.byref(out), n)
-
-    def close(self) -> None:
-        if self._handle:
-            self._lib.Hunspell_destroy(self._handle)
-            self._handle = None
+    return hunspell.HunspellDictionary(lib, Path(source))
 
 
 def language_of(word: str) -> str:

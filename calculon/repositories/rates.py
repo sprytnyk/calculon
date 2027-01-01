@@ -5,11 +5,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QTimer
-
 from ..engine import RatesError, RateTable
 
+if TYPE_CHECKING:
+    from PySide6.QtNetwork import QNetworkAccessManager
+
 log = logging.getLogger(__name__)
+
+MAX_BYTES = 2_000_000
+
+
+def cache_file() -> Path:
+    from ..paths import data_dir
+
+    return data_dir() / "rates-cache.json"
 
 
 @dataclass(frozen=True)
@@ -45,19 +54,13 @@ class RateCache:
             log.warning("could not write the rates cache", exc_info=True)
 
 
-if TYPE_CHECKING:
-    from PySide6.QtNetwork import QNetworkAccessManager
-
-
-def request_rates(
-    manager: QNetworkAccessManager,
-    url: str,
-    done: Callable[[RateTable | None, str], None],
-    limit: int,
+def fetch_rates(
+    manager: QNetworkAccessManager, url: str, done: Callable[[RateTable | None, str], None]
 ) -> None:
+    from PySide6.QtCore import QTimer
     from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
 
-    from .. import net
+    from . import net
 
     request = net.request(url)
     request.setAttribute(
@@ -65,7 +68,7 @@ def request_rates(
         QNetworkRequest.RedirectPolicy.SameOriginRedirectPolicy,
     )
     reply = manager.get(request)
-    read_limit = limit + 1
+    read_limit = MAX_BYTES + 1
     reply.setReadBufferSize(read_limit)
     deadline = QTimer(reply)
     deadline.setSingleShot(True)
@@ -78,7 +81,7 @@ def request_rates(
         reply.abort()
 
     def abort_if_oversized() -> None:
-        if reply.bytesAvailable() > limit:
+        if reply.bytesAvailable() > MAX_BYTES:
             abort(size_error)
 
     def finish() -> None:
@@ -88,7 +91,7 @@ def request_rates(
             done(None, abort_reason or reply.errorString())
             return
         body = reply.read(read_limit)
-        if len(body) > limit:
+        if len(body) > MAX_BYTES:
             done(None, size_error)
             return
         try:

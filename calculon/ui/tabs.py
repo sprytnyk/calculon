@@ -4,8 +4,8 @@ from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QLabel, QTabBar, QToolButton
 
-from ..storage import SheetStore
-from ..workspace import HELP, NOTE, SHEET, TRASHED, Document, Workspace
+from ..documents import HELP, NOTE, SHEET, TRASHED, Document, display_name
+from ..services.workspace import Workspace
 from . import icons
 
 
@@ -13,11 +13,11 @@ def title(doc: Document, workspace: Workspace, tr) -> str:
     if doc.kind == HELP:
         return tr("help")
     if doc.kind == TRASHED:
-        return f"{SheetStore.display_name(doc.key)} ({tr('trash')})"
+        return f"{display_name(doc.key)} ({tr('trash')})"
     if doc.kind == NOTE and not doc.target:
         return doc.note.partition("\n")[0].strip()[:40] or tr("untitled")
     path = workspace.path(doc)
-    name = SheetStore.display_name(doc.key) if doc.kind == SHEET else path.name
+    name = display_name(doc.key) if doc.kind == SHEET else path.name
     parents = [
         other.parent.parts
         for d in workspace.documents

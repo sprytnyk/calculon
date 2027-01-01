@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 
+from ..documents import SHEET, inside
+from ..repositories.sheets import SheetStore
 from ..services.creation import CreationService
 from ..services.sidebar import SidebarService
-from ..storage import SheetStore
-from ..workspace import SHEET
 
 SECTION = "section"
 DIRECTORY = "directory"
@@ -26,6 +26,14 @@ class SidebarController:
     def __init__(self, service: SidebarService, creation: CreationService):
         self.creation = creation
         self.service = service
+        self.expanded: set[str] = set()
+
+    def relocate(self, old: str, new: str | None) -> None:
+        for key in self.expanded.copy():
+            if inside(key, old):
+                self.expanded.remove(key)
+                if new:
+                    self.expanded.add(new + key[len(old) :])
 
     @classmethod
     def for_store(

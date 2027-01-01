@@ -23,12 +23,11 @@ from PySide6.QtWidgets import (
     QGraphicsScene,
 )
 
-from calculon import rates
-from calculon.settings import open_settings
-from calculon.storage import SheetStore
+from calculon.repositories.settings import open_settings
+from calculon.repositories.sheets import SheetStore
+from calculon.services.workspace import WELCOME
 from calculon.ui.main_window import MainWindow
 from calculon.ui.theme import GLACIER_DARK, GLACIER_LIGHT, Theme
-from calculon.workspace import WELCOME
 
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 SCALE = 2
@@ -173,7 +172,7 @@ def open_window(
     }.items():
         qs.setValue(key, value)
     qs.sync()
-    window = MainWindow()
+    window = MainWindow(fetch_rates=lambda url, done: done(None, ""))
     if not focus:
         window.open_sheet(budget)
         window.open_sheet(sheet)
@@ -337,7 +336,6 @@ def main() -> int:
         QCoreApplication.setApplicationName("Calculon")
         app = QApplication(sys.argv)
         app.setDesktopFileName("calculon")
-        rates.RatesService.refresh = lambda self: None
         for theme in (GLACIER_DARK, GLACIER_LIGHT):
             suffix = "" if theme.is_dark else "-light"
             captures = directory / theme.name

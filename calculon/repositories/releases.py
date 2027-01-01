@@ -1,21 +1,24 @@
 from collections.abc import Callable
 
+from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply
 
-from .. import net
+from .. import __repo__
+from . import net
+
+LATEST_URL = f"https://api.github.com/repos/{__repo__}/releases/latest"
+MAX_BYTES = 1_000_000
 
 
-class ReleaseRepository:
-    def __init__(self, manager: QNetworkAccessManager):
-        self.manager = manager
+def fetch_latest(parent: QObject, done: Callable[[bytes | None], None]) -> None:
+    manager = QNetworkAccessManager(parent)
+    reply = manager.get(net.request(LATEST_URL))
 
-    def fetch(self, url: str, done: Callable[[QNetworkReply], None]) -> None:
-        reply = self.manager.get(net.request(url))
-        reply.finished.connect(lambda: done(reply))
-
-    @staticmethod
-    def read(reply: QNetworkReply, limit: int) -> bytes | None:
+    def finish() -> None:
         reply.deleteLater()
         if reply.error() != QNetworkReply.NetworkError.NoError:
-            return None
-        return bytes(reply.read(limit).data())
+            done(None)
+        else:
+            done(bytes(reply.read(MAX_BYTES)))
+
+    reply.finished.connect(finish)

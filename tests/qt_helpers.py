@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtGui import QColor, QPalette, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QApplication, QLabel
 
-from calculon.spelling import SpellChecker
+from calculon.services.spelling import SpellChecker
 
 
 def pump(app) -> None:

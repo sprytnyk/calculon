@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from calculon.updates import Newer, read_latest, version_key
+from calculon.services.updates import Newer, read_latest, version_key
 
 
 def reply(tag: object) -> bytes:
@@ -26,6 +26,7 @@ def test_compares_versions(latest: str, current: str, result: object) -> None:
 @pytest.mark.parametrize(
     "body",
     [
+        None,
         b"",
         b"<html>rate limited</html>",
         b"[]",
@@ -34,7 +35,7 @@ def test_compares_versions(latest: str, current: str, result: object) -> None:
         reply("nightly"),
     ],
 )
-def test_anything_odd_is_a_failed_check(body: bytes) -> None:
+def test_anything_odd_is_a_failed_check(body: bytes | None) -> None:
     assert read_latest(body, "0.4.0") == "failed"
 
 

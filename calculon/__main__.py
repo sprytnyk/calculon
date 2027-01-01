@@ -21,9 +21,9 @@ def self_test() -> int:
 
     from calculon.engine import Config, FormatOptions, RateTable, evaluate_sheet
     from calculon.engine.numbers import NUMBER_STYLES
-    from calculon.help_sheet import read_help
     from calculon.paths import FALLBACK_RATES, FONTS
-    from calculon.spelling import SpellChecker, probe
+    from calculon.repositories.help import read_help
+    from calculon.services.spelling import SpellChecker, probe
     from calculon.ui.icons import NAMES, svg
 
     rates = RateTable.parse(FALLBACK_RATES.read_bytes())

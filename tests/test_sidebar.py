@@ -4,7 +4,8 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QMenu, QMessageBox
 
-from calculon.storage import SheetStore
+from calculon.controllers.sidebar import SidebarController
+from calculon.repositories.sheets import SheetStore
 from calculon.ui import sidebar as sidebar_module
 from calculon.ui.sidebar import (
     DIRECTORY,
@@ -34,7 +35,7 @@ def store(tmp_path: Path) -> SheetStore:
 
 @pytest.fixture
 def sidebar(window_settings, store: SheetStore):
-    s = Sidebar(store, lambda key, **kw: key)
+    s = Sidebar(SidebarController.for_store(store), lambda key, **kw: key)
     s.rebuild()
     yield s
     s.deleteLater()
@@ -62,13 +63,13 @@ def test_drop_on_pinned_section_pins_sheet(sidebar: Sidebar, store: SheetStore) 
 
 
 @pytest.fixture
-def move_sidebar(store, open_window):
-    return open_window(show=False).sidebar
+def move_window(store, open_window):
+    return open_window(show=False)
 
 
-def test_drop_pin_on_directory_unpins_and_moves_it(move_sidebar: Sidebar) -> None:
-    sidebar = move_sidebar
-    store = sidebar.store
+def test_drop_pin_on_directory_unpins_and_moves_it(move_window) -> None:
+    sidebar = move_window.sidebar
+    store = move_window.store
     store.pin("Rent.txt")
     sidebar._dropped((PINNED, "Rent.txt"), (DIRECTORY, "Work"), ON)
     assert store.meta["pinned"] == []
@@ -77,9 +78,9 @@ def test_drop_pin_on_directory_unpins_and_moves_it(move_sidebar: Sidebar) -> Non
     assert store.path("Rent.txt").is_file()
 
 
-def test_drop_between_sheets_reorders_them(move_sidebar: Sidebar) -> None:
-    sidebar = move_sidebar
-    store = sidebar.store
+def test_drop_between_sheets_reorders_them(move_window) -> None:
+    sidebar = move_window.sidebar
+    store = move_window.store
     store.pin("Trip.txt")
     sidebar._dropped((SHEET, "Rent.txt"), (SHEET, "Food.txt"), ABOVE)
     sidebar._dropped((PINNED, "Trip.txt"), (SHEET, "Food.txt"), BELOW)
@@ -97,9 +98,9 @@ def test_drop_on_trash_asks_to_trash(sidebar: Sidebar) -> None:
     assert trashed == ["Rent.txt"]
 
 
-def test_drop_directory_into_itself_changes_nothing(move_sidebar: Sidebar, monkeypatch) -> None:
-    sidebar = move_sidebar
-    store = sidebar.store
+def test_drop_directory_into_itself_changes_nothing(move_window, monkeypatch) -> None:
+    sidebar = move_window.sidebar
+    store = move_window.store
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[-1]))
     store.create_directory("Work", "Old")
@@ -119,6 +120,16 @@ def test_search_shows_directory_and_no_results(sidebar: Sidebar) -> None:
     assert sidebar.tree.topLevelItemCount() == 1
     assert sidebar.tree.topLevelItem(0).text(0) == "no_results"
     assert sidebar.current_directory() == ""
+
+
+def test_search_tracks_saved_text_without_tree_changes(sidebar, store):
+    sidebar.search.setText("concert")
+    store.write("Trip.txt", "concert tickets")
+    sidebar._disk_changed()
+    assert sidebar._find(SHEET, "Trip.txt") is not None
+    store.write("Trip.txt", "train tickets")
+    sidebar._disk_changed()
+    assert sidebar._find(SHEET, "Trip.txt") is None
 
 
 def test_new_items_go_next_to_the_selected_sheet(sidebar: Sidebar) -> None:

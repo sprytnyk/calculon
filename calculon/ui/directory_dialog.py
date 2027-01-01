@@ -1,5 +1,4 @@
 import sys
-from pathlib import Path
 
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QFont, QShowEvent
@@ -15,8 +14,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..settings import Settings, default_sheets_dir
-from ..storage import SheetStore
+from ..application import open_store
+from ..repositories.settings import SettingsRepository, default_sheets_dir
+from ..services.settings import Settings
 from ..translations import tr
 from . import icons
 from . import theme as themes
@@ -31,7 +31,7 @@ def directory_error(language: str, directory: str, exc: OSError) -> str:
 
 def check_directory(language: str, directory: str) -> str:
     try:
-        SheetStore(Path(directory).expanduser())
+        open_store(directory)
     except OSError as exc:
         return directory_error(language, directory, exc)
     return ""
@@ -147,7 +147,8 @@ class DirectoryDialog(QDialog):
 
 
 def choose_sheets_directory() -> Settings | None:
-    s = Settings.load()
+    repository = SettingsRepository()
+    s = Settings.load(repository)
     error = check_directory(s.language, s.sheets_dir) if s.sheets_dir else ""
     if s.sheets_dir and not error:
         return s
@@ -158,5 +159,5 @@ def choose_sheets_directory() -> Settings | None:
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
     s.sheets_dir = dialog.directory.text().strip()
-    s.save()
+    s.save(repository)
     return s

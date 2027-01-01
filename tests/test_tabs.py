@@ -183,7 +183,7 @@ def test_open_path_reuses_tabs_and_saves_in_place(window, tmp_path):
     assert window.tabs.currentIndex() == 1
     assert window.editor.toPlainText() == "my edit"
     assert path.read_text() == "changed"
-    window.reload_from_disk_button.click()
+    window.conflict_notice.reload.click()
     assert window.editor.toPlainText() == "changed"
 
 
@@ -298,7 +298,7 @@ def test_reopen_deleted_external_keeps_document(window, tmp_path):
     window.editor.insertPlainText("edited ")
     assert not window.save_current()
     assert not path.exists()
-    window.save_copy_button.click()
+    window.conflict_notice.save_copy.click()
     assert window.store.read(window.current[1]) == "edited original"
 
 
@@ -311,6 +311,15 @@ def test_discard_skips_missing_sheet(window, monkeypatch):
     window.close_tab(2)
     assert window.current == ("sheet", "Sheet.txt")
     assert window.tabs.count() == 1
+
+
+def test_closing_help_drops_missing_neighbor_from_tab_bar(window):
+    window.open_help()
+    window.store.path("Sheet.txt").unlink()
+    window.close_tab(1)
+    assert window.current == ("help", "")
+    assert window.tabs.count() == 1
+    assert window.tabs.tabData(0) is window.workspace.active
 
 
 def test_failed_last_close_keeps_editor_attached(window, app, monkeypatch):
@@ -341,8 +350,8 @@ def test_protected_external_and_permission_change(window, tmp_path):
         path.chmod(0o444)
         assert not window.save_current()
         assert path.read_text() == "original"
-        assert window.save_copy_button.isVisible()
-        window.save_copy_button.click()
+        assert window.conflict_notice.save_copy.isVisible()
+        window.conflict_notice.save_copy.click()
         assert window.store.read(window.current[1]) == "edited original"
     finally:
         path.chmod(0o644)
@@ -376,8 +385,10 @@ def test_switch_workspaces_restores_each_layout(window, tmp_path, monkeypatch):
     window.editor.insertPlainText("first note")
     window.tabs.moveTab(2, 0)
     window.sidebar._find("section", "").setExpanded(False)
+    window.sidebar.search.setText("Plans")
     switch(second)
     assert window.tabs.count() == 1
+    assert not window.sidebar.search.text()
     assert not window.sidebar.expanded
     assert window.sidebar._find("section", "").isExpanded()
     window.new_note()
@@ -405,12 +416,16 @@ def test_titles_and_conflict_controls_fit(window, app):
     assert not window.save_current()
     pump(app)
     assert window.width() == 720
-    buttons = (window.reload_from_disk_button, window.overwrite_button, window.save_copy_button)
+    buttons = (
+        window.conflict_notice.reload,
+        window.conflict_notice.overwrite,
+        window.conflict_notice.save_copy,
+    )
     for button in buttons:
         assert button.isVisible()
         assert button.width() >= button.sizeHint().width()
         assert window.conflict_notice.rect().contains(button.geometry())
-    window.reload_from_disk_button.click()
+    window.conflict_notice.reload.click()
 
 
 def test_close_skips_invalid_utf8_and_keeps_other_note(window, monkeypatch):

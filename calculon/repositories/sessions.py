@@ -4,14 +4,15 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
-from ..storage import (
-    NOTES_DIR,
+from .files import (
     SheetChangedError,
     StorageError,
     atomic_write,
     create_file,
     read_file,
 )
+
+NOTES_DIR = ".notes"
 
 
 def valid_id(value) -> bool:

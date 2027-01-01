@@ -10,11 +10,9 @@ from time import monotonic, sleep
 
 import pytest
 
-from calculon import spelling, windows_spelling
-from calculon.spelling import SpellChecker, Status
-from calculon.storage import SheetStore
-from calculon.ui.settings_dialog import SettingsDialog
-from calculon.windows_spelling import (
+from calculon.repositories import windows_spelling
+from calculon.repositories.sheets import SheetStore
+from calculon.repositories.windows_spelling import (
     CHECKER_CHECK,
     CHECKER_SUGGEST,
     CLSID_SPELL_CHECKER_FACTORY,
@@ -30,6 +28,9 @@ from calculon.windows_spelling import (
     S_OK,
     ULONG,
 )
+from calculon.services import spelling
+from calculon.services.spelling import SpellChecker, Status
+from calculon.ui.settings_dialog import SettingsDialog
 
 E_INVALIDARG = -2147024809
 REGDB_E_CLASSNOTREG = -2147221164

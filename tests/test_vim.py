@@ -9,10 +9,9 @@ from PySide6.QtWidgets import QApplication, QToolTip
 from side_vim import Mode
 from side_vim.keys import control_modifier
 
-from calculon.ui.editor import visible_tooltip
 from calculon.ui.settings_dialog import SettingsDialog
 from calculon.ui.shortcuts_dialog import ShortcutsDialog
-from calculon.ui.vim import ctrl
+from calculon.ui.vim import ctrl, visible_tooltip
 from tests.qt_helpers import off_centre, pump, spell_window, underlined, wait_for
 
 APP_CTRL = Qt.KeyboardModifier.ControlModifier
@@ -170,7 +169,7 @@ def test_quit_commands_keep_conflicting_edits_open(vim, name) -> None:
     assert vim.isVisible()
     assert vim.store.read(path) == "external edit"
     assert vim.editor.toPlainText() == "my edit"
-    assert vim._sheet_conflict is not None
+    assert vim.controller.conflict is not None
 
 
 def test_command_line_works_from_sidebar_and_returns_focus(vim) -> None:
@@ -1226,7 +1225,7 @@ def test_move_does_not_overwrite_external_changes(vim) -> None:
     assert vim.store.read("Untitled.txt") == "external edit"
     assert not vim.store.path("Work/Untitled.txt").exists()
     assert vim.editor.toPlainText() == "local edit"
-    assert vim._sheet_conflict is not None
+    assert vim.controller.conflict is not None
 
 
 def test_move_directory_keeps_open_sheet_and_history(vim) -> None:

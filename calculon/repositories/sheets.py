@@ -2,18 +2,15 @@ import contextlib
 import json
 import os
 import shutil
-import stat
 import tempfile
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..documents import EXT, TRASH_DIR, display_name, inside, sheet_file_text
+from .files import StorageError, atomic_write, read_file, writable
+
 META_FILE = ".calculon.json"
-TRASH_DIR = ".trash"
-NOTES_DIR = ".notes"
-EXT = ".txt"
-_REPLACE_ATTEMPTS = 6
 
 
 @dataclass
@@ -22,24 +19,6 @@ class Node:
     rel: str
     is_dir: bool
     children: list[Node] = field(default_factory=list)
-
-
-def sheet_file_text(text: str) -> str:
-    return "\ufeff" + text if text.startswith("\ufeff") else text
-
-
-class StorageError(OSError):
-    pass
-
-
-class NotRegularFile(StorageError):
-    pass
-
-
-class SheetChangedError(StorageError):
-    def __init__(self, disk_text: str | None):
-        super().__init__("sheet changed on disk")
-        self.disk_text = disk_text
 
 
 class SheetStore:
@@ -80,12 +59,20 @@ class SheetStore:
     def rel(self, path: Path) -> str:
         return path.resolve().relative_to(self.root.resolve()).as_posix()
 
-    @staticmethod
-    def display_name(rel: str) -> str:
-        name = rel.rsplit("/", 1)[-1]
-        return name.removesuffix(EXT)
+    def exists(self, rel: str) -> bool:
+        return self.path(rel).exists()
 
-    def tree(self, *, before_scan: Callable[[Path], None] | None = None) -> Node:
+    def is_file(self, rel: str) -> bool:
+        return self.path(rel).is_file()
+
+    def writable(self, rel: str) -> bool:
+        return writable(self.path(rel))
+
+    def has_trashed_file(self, name: str) -> bool:
+        key = Path(name)
+        return not key.is_absolute() and ".." not in key.parts and (self.trash_dir / key).is_file()
+
+    def tree(self, *, before_scan: Callable[[Path], object] | None = None) -> Node:
         return Node("", "", True, self._children("", before_scan))
 
     def _entries(self, directory: str) -> list[Node]:
@@ -104,14 +91,14 @@ class SheetStore:
                     except OSError:
                         continue
                     rel = f"{directory}/{entry.name}" if directory else entry.name
-                    name = entry.name if is_dir else self.display_name(rel)
+                    name = entry.name if is_dir else display_name(rel)
                     nodes.append(Node(name, rel, is_dir))
         except OSError:
             pass
         return nodes
 
     def _children(
-        self, directory: str, before_scan: Callable[[Path], None] | None = None
+        self, directory: str, before_scan: Callable[[Path], object] | None = None
     ) -> list[Node]:
         if before_scan is not None:
             before_scan(self.root / directory)
@@ -132,9 +119,7 @@ class SheetStore:
 
     def pinned(self) -> list[Node]:
         return [
-            Node(self.display_name(rel), rel, False)
-            for rel in self.meta["pinned"]
-            if self.path(rel).is_file()
+            Node(display_name(rel), rel, False) for rel in self.meta["pinned"] if self.is_file(rel)
         ]
 
     def all_sheets(self) -> list[str]:
@@ -154,7 +139,7 @@ class SheetStore:
             return []
         hits = []
         for rel in self.all_sheets():
-            if q in self.display_name(rel).lower():
+            if q in display_name(rel).lower():
                 hits.append(rel)
                 continue
             try:
@@ -218,7 +203,7 @@ class SheetStore:
             raise StorageError("can't move a directory into itself")
         old_directory = _parent(rel)
         if dest_dir != src.parent:
-            dst = _unique(dest_dir, src.stem if not src.is_dir() else src.name, src.suffix)
+            dst = _destination(dest_dir, src)
             src.rename(dst)
         else:
             dst = src
@@ -239,24 +224,30 @@ class SheetStore:
         return new_rel
 
     def _replace_refs(self, old: str, new: str) -> None:
-        def fix(p: str) -> str:
-            if p == old:
-                return new
-            if p.startswith(old + "/"):
-                return new + p[len(old) :]
-            return p
+        def moved(key: str) -> str:
+            return new + key[len(old) :] if inside(key, old) else key
 
-        self.meta["pinned"] = [fix(p) for p in self.meta["pinned"]]
-        self.meta["order"] = {fix(k) if k else k: v for k, v in self.meta["order"].items()}
+        self.meta["pinned"] = [moved(path) for path in self.meta["pinned"]]
+        self.meta["order"] = {
+            moved(path) if path else path: order for path, order in self.meta["order"].items()
+        }
+
+    @property
+    def has_order(self) -> bool:
+        return bool(self.meta["order"])
 
     def is_pinned(self, rel: str) -> bool:
         return rel in self.meta["pinned"]
 
-    def pin(self, rel: str, index: int | None = None) -> None:
+    def pin(self, rel: str, *, target: str | None = None, after: bool = False) -> None:
         pins = self.meta["pinned"]
+        index = len(pins) if target is None else pins.index(target) + int(after)
         if rel in pins:
-            pins.remove(rel)
-        pins.insert(len(pins) if index is None else min(index, len(pins)), rel)
+            previous = pins.index(rel)
+            pins.pop(previous)
+            if previous < index:
+                index -= 1
+        pins.insert(index, rel)
         self._save_meta()
 
     def unpin(self, rel: str) -> None:
@@ -271,17 +262,18 @@ class SheetStore:
     def trash(self, rel: str) -> str:
         src = self.path(rel)
         self.trash_dir.mkdir(exist_ok=True)
-        dst = _unique(self.trash_dir, src.stem if src.is_file() else src.name, src.suffix)
+        dst = _destination(self.trash_dir, src)
         src.rename(dst)
         self.meta["trash"][dst.name] = rel
-        self.unpin(rel)
-        self.meta["pinned"] = [p for p in self.meta["pinned"] if not p.startswith(rel + "/")]
+        self.meta["pinned"] = [path for path in self.meta["pinned"] if not inside(path, rel)]
         self._save_meta()
         return dst.name
 
-    def trashed(self) -> list[tuple[str, str]]:
+    def trashed(self, *, watch: Callable[[Path], object] | None = None) -> list[tuple[str, str]]:
         if not self.trash_dir.is_dir():
             return []
+        if watch is not None:
+            watch(self.trash_dir)
         originals = self.meta["trash"]
         entries = sorted(self.trash_dir.iterdir(), key=lambda path: path.name.lower())
         return [(entry.name, originals.get(entry.name, entry.name)) for entry in entries]
@@ -289,9 +281,7 @@ class SheetStore:
     def trash_node(self, key: str, original: str) -> Node:
         path = self.trash_dir / key
         is_dir = path.is_dir() and not path.is_symlink() and not path.is_junction()
-        node = Node(
-            original.rsplit("/", 1)[-1] if is_dir else self.display_name(original), key, is_dir
-        )
+        node = Node(original.rsplit("/", 1)[-1] if is_dir else display_name(original), key, is_dir)
         if is_dir:
             try:
                 children = sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
@@ -320,8 +310,7 @@ class SheetStore:
         base = Path(original).name
         dst = dest_dir / base
         if not self._discard_restored_empty_directory(src, dst):
-            stem, suffix = (base[: -len(EXT)], EXT) if base.endswith(EXT) else (base, "")
-            dst = _unique(dest_dir, stem, suffix)
+            dst = _destination(dest_dir, src, base)
             src.rename(dst)
         self.meta["trash"].pop(name, None)
         restored = self.rel(dst)
@@ -380,6 +369,14 @@ def _safe_component(name: str) -> str:
     return name
 
 
+def _destination(directory: Path, source: Path, name: str | None = None) -> Path:
+    name = name or source.name
+    if source.is_dir():
+        return _unique(directory, name, "")
+    path = Path(name)
+    return _unique(directory, path.stem, path.suffix)
+
+
 def _unique(directory: Path, stem: str, suffix: str, reserved: set[Path] | None = None) -> Path:
     stem = stem or "Untitled"
     candidate = directory / f"{stem}{suffix}"
@@ -388,68 +385,3 @@ def _unique(directory: Path, stem: str, suffix: str, reserved: set[Path] | None 
         candidate = directory / f"{stem} {n}{suffix}"
         n += 1
     return candidate
-
-
-def read_file(path: Path, *, external: bool = False) -> str:
-    if not stat.S_ISREG(path.stat().st_mode):
-        raise NotRegularFile(str(path))
-    return path.read_text(encoding="utf-8", newline="" if external else None)
-
-
-def writable(path: Path) -> bool:
-    return bool(path.stat().st_mode & 0o222) and os.access(path, os.W_OK)
-
-
-def create_file(path: Path, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as output:
-            output.write(text)
-        if os.name == "nt":
-            os.rename(tmp, path)
-        else:
-            os.link(tmp, path)
-    finally:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(tmp)
-
-
-def _check_for_changes(path: Path, expected_text: str, *, external: bool) -> None:
-    try:
-        disk_text = read_file(path, external=external)
-    except FileNotFoundError, UnicodeDecodeError:
-        disk_text = None
-    if disk_text != expected_text:
-        raise SheetChangedError(disk_text)
-    if not writable(path):
-        raise PermissionError(f"Read-only file: {path}")
-
-
-def atomic_write(
-    path: Path, text: str, expected_text: str | None = None, *, external: bool = False
-) -> None:
-    if expected_text is None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=path.suffix)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
-        if external:
-            shutil.copymode(path, tmp)
-        for attempt in range(_REPLACE_ATTEMPTS):
-            try:
-                if expected_text is not None:
-                    _check_for_changes(path, expected_text, external=external)
-                os.replace(tmp, path)
-                break
-            except PermissionError as exc:
-                if (
-                    getattr(exc, "winerror", None) not in (5, 32, 33)
-                    or attempt == _REPLACE_ATTEMPTS - 1
-                ):
-                    raise
-                time.sleep(0.01 * 2**attempt)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        raise

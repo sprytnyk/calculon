@@ -1,8 +1,8 @@
 import math
+from collections.abc import Callable
 
 from PySide6.QtCore import QElapsedTimer, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QHideEvent, QPainter, QPaintEvent, QPen, QPixmap, QShowEvent
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -13,8 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..repositories.releases import ReleaseRepository
-from ..updates import LATEST_URL, MAX_BYTES, Newer, Result, read_latest
+from ..services.updates import Newer, Result
 from .theme import Theme
 
 TURN_MS = 1568
@@ -70,7 +69,7 @@ class AboutDialog(QDialog):
         icon: QPixmap,
         parent: QWidget | None = None,
         *,
-        releases: ReleaseRepository | None = None,
+        check: Callable[[QWidget, Callable[[Result], None]], None],
     ):
         super().__init__(parent)
         self.t = tr
@@ -105,19 +104,9 @@ class AboutDialog(QDialog):
         layout.addLayout(top)
         layout.addWidget(buttons)
 
-        self.releases = (
-            releases if releases is not None else ReleaseRepository(QNetworkAccessManager(self))
-        )
-        self.check()
+        check(self, self.finished_check)
 
-    def check(self) -> None:
-        self.releases.fetch(LATEST_URL, self.finished_check)
-
-    def finished_check(self, reply: QNetworkReply) -> None:
-        body = self.releases.read(reply, MAX_BYTES)
-        self.show_result(read_latest(body, __version__) if body is not None else "failed")
-
-    def show_result(self, result: Result) -> None:
+    def finished_check(self, result: Result) -> None:
         self.spinner.hide()
         self.status.setStyleSheet("")
         if isinstance(result, Newer):

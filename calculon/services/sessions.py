@@ -1,8 +1,9 @@
 from pathlib import Path
 from uuid import uuid4
 
-from .repositories.sessions import SessionRepository, valid_id
-from .workspace import NOTE, SHEET, Document, Workspace
+from ..documents import NOTE, SHEET, Document
+from ..repositories.sessions import SessionRepository, valid_id
+from .workspace import Workspace
 
 
 def _position(value) -> int:
@@ -10,10 +11,8 @@ def _position(value) -> int:
 
 
 class Session:
-    def __init__(self, root: Path, directory: Path, *, repository: SessionRepository | None = None):
-        self.repository = (
-            repository if repository is not None else SessionRepository(root, directory)
-        )
+    def __init__(self, repository: SessionRepository):
+        self.repository = repository
         self.expanded: set[str] | None = None
 
     @property
@@ -78,6 +77,14 @@ class Session:
                 workspace.reopen(Document(NOTE, id=uid, note=text), available)
         return active or next(iter(workspace.documents), None)
 
+    def _save_note(self, doc: Document) -> None:
+        uid = self.repository.save_note(doc.id, doc.note)
+        if uid == doc.id:
+            return
+        doc.id = uid
+        if not doc.target:
+            doc.key = uid
+
     def save(
         self, workspace: Workspace, expanded: set[str], *, closing: Document | None = None
     ) -> None:
@@ -90,11 +97,7 @@ class Session:
             if doc is workspace.active:
                 active = len(tabs)
             if doc.kind == NOTE and doc.note:
-                uid = self.repository.save_note(doc.id, doc.note)
-                if uid != doc.id:
-                    doc.id = uid
-                    if not doc.target:
-                        doc.key = uid
+                self._save_note(doc)
                 notes.add(doc.id)
             tabs.append(
                 {

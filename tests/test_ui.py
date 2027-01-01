@@ -13,12 +13,14 @@ from PySide6.QtCore import (
     QByteArray,
     QCoreApplication,
     QEvent,
+    QObject,
     QPoint,
     QRect,
     QSignalBlocker,
     QSize,
     Qt,
     QTimer,
+    Signal,
 )
 from PySide6.QtGui import (
     QColor,
@@ -55,13 +57,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from calculon import settings, spelling
+from calculon.controllers.sidebar import SidebarController
 from calculon.engine import RateTable
-from calculon.settings import Settings, open_settings
-from calculon.spelling import SpellChecker, Status, probe
-from calculon.storage import SheetStore
+from calculon.repositories import releases, settings
+from calculon.repositories.settings import SettingsRepository, open_settings
+from calculon.repositories.sheets import SheetStore
+from calculon.services import calculation, spelling
+from calculon.services.settings import Settings
+from calculon.services.spelling import SpellChecker, Status, probe
 from calculon.translations import tr
-from calculon.ui import directory_dialog, editor, icons, main_window, settings_dialog
+from calculon.ui import directory_dialog, icons, main_window, menus, settings_dialog
 from calculon.ui import theme as themes
 from calculon.ui.about_dialog import AboutDialog
 from calculon.ui.editor import KIND_ROLE, SheetScrollBar, fit_menu, sheet_text
@@ -79,6 +84,14 @@ from tests.qt_helpers import (
     underlined,
     wait_for,
 )
+
+
+def saved_settings() -> Settings:
+    return Settings.load(SettingsRepository())
+
+
+def make_settings_dialog(window: main_window.MainWindow) -> SettingsDialog:
+    return SettingsDialog(window.settings, window.t, window, spell_status=window.spelling.status)
 
 
 def test_warning_tooltip_has_an_opaque_themed_frame(window, app) -> None:
@@ -139,7 +152,7 @@ def test_first_start_asks_for_sheets_directory(app, home, tmp_path, monkeypatch)
         assert directory_dialog.choose_sheets_directory() is not None
         dialog = opened[0]
         assert dialog.error.text().startswith(f"Calculon can't create or write to {blocker}")
-        assert Settings.load().sheets_dir == str(chosen)
+        assert saved_settings().sheets_dir == str(chosen)
         assert chosen.is_dir()
     finally:
         qs.clear()
@@ -151,7 +164,7 @@ def test_first_start_suggests_documents(app, home, monkeypatch) -> None:
     assert directory_dialog.choose_sheets_directory() is None
     assert opened[0].directory.text() == settings.default_sheets_dir()
     assert opened[0].error.isHidden()
-    assert Settings.load().sheets_dir == ""
+    assert saved_settings().sheets_dir == ""
 
 
 def test_directory_dialog_uses_dark_theme_with_saved_light_settings(
@@ -184,7 +197,7 @@ def test_chosen_directory_reaches_the_window_when_settings_cannot_be_saved(
     open_window, tmp_path, monkeypatch
 ) -> None:
     open_settings().clear()
-    monkeypatch.setattr(Settings, "save", lambda self: None)
+    monkeypatch.setattr(Settings, "save", lambda self, repository: None)
     chosen = tmp_path / "My sheets"
     drive_directory_dialog(monkeypatch, str(chosen))
     w = open_window(directory_dialog.choose_sheets_directory(), show=False)
@@ -218,7 +231,7 @@ def test_blocked_saved_directory_asks_again_and_explains(app, tmp_path, monkeypa
         assert dialog.directory.text() == str(blocked)
         assert str(blocked) in dialog.error.text()
         assert "Controlled folder access" in dialog.error.text()
-        assert Settings.load().sheets_dir == str(blocked)
+        assert saved_settings().sheets_dir == str(blocked)
     finally:
         qs.clear()
 
@@ -345,7 +358,7 @@ def test_high_precision_total_updates(window, app) -> None:
 
 
 def test_total_label_shows_missing_exchange_rate(window, app) -> None:
-    window.rates.table = RateTable()
+    window.rates.service.table = RateTable()
     window.rates.changed.emit()
     window.new_sheet("")
     window.editor.setPlainText("100 CHF\n50 USD")
@@ -366,7 +379,7 @@ def test_external_edit_is_not_overwritten_by_unsaved_changes(window) -> None:
     assert not window.save_current()
     assert window.store.read(path) == "external edit"
     assert window.editor.toPlainText() == "local edit"
-    assert window._dirty
+    assert window.controller.dirty
 
 
 @pytest.mark.parametrize(("size", "step"), [(8, -1), (40, 1)])
@@ -374,7 +387,7 @@ def test_zoom_does_not_reapply_at_limit(window, monkeypatch, size, step) -> None
     window.settings.font_size = size
     saved = []
     applied = []
-    monkeypatch.setattr(window.settings, "save", lambda: saved.append(True))
+    monkeypatch.setattr(window.settings, "save", lambda repository: saved.append(True))
     monkeypatch.setattr(window, "apply_settings", lambda: applied.append(True))
 
     for _ in range(10):
@@ -463,7 +476,7 @@ def test_switch_number_style_recalculates_without_touching_the_sheet(window, mon
     assert [line.text for line in ed.result.lines] == ["$75.000,00", "", "", ""]
     assert ed.document() is document
     assert sheet_text(document) == window.store.read(window.current[1]) == text
-    assert Settings.load().number_style == "dot_comma"
+    assert saved_settings().number_style == "dot_comma"
 
 
 @pytest.mark.parametrize(
@@ -938,7 +951,7 @@ def test_settings_language_change_reloads_open_help(window, monkeypatch) -> None
 
 
 def test_settings_number_format_reloads_open_help(window, monkeypatch) -> None:
-    now = window.editor.config.now()
+    now = window.editor.calculation.config.now()
     engine_config = Settings.engine_config
     monkeypatch.setattr(
         Settings, "engine_config", lambda s: replace(engine_config(s), now=lambda: now)
@@ -1181,13 +1194,13 @@ def test_plain_mode_pauses_calculations_and_keeps_editing(
     assert ed.hasFocus()
 
     evaluated_texts = []
-    evaluate = editor.evaluate_sheet
+    evaluate = calculation.evaluate_sheet
 
     def record_evaluation(text, *args):
         evaluated_texts.append(text)
         return evaluate(text, *args)
 
-    monkeypatch.setattr(editor, "evaluate_sheet", record_evaluation)
+    monkeypatch.setattr(calculation, "evaluate_sheet", record_evaluation)
     ed.moveCursor(QTextCursor.MoveOperation.End)
     QTest.keyClicks(ed, "mo")
     assert not ed._completer.popup().isVisible()
@@ -1234,7 +1247,7 @@ def test_plain_mode_survives_restart_and_works_with_focus_mode(
         pytest.fail("Plain Mode evaluated a sheet")
 
     with monkeypatch.context() as no_calculation:
-        no_calculation.setattr(editor, "evaluate_sheet", unexpected_evaluation)
+        no_calculation.setattr(calculation, "evaluate_sheet", unexpected_evaluation)
         reopened = open_window(show=False)
         assert reopened._actions["plain_mode"].isChecked()
         assert reopened._actions["focus_mode"].isChecked()
@@ -1258,11 +1271,11 @@ def test_plain_mode_survives_restart_and_works_with_focus_mode(
 def test_platform_help_shortcuts_and_spelling(
     window, app, monkeypatch: pytest.MonkeyPatch, platform
 ) -> None:
-    monkeypatch.setattr(main_window, "sys", SimpleNamespace(platform=platform))
-    window.spell_status = Status(library=True, dictionaries={"en-US": "/x/en_US"})
+    monkeypatch.setattr(menus, "sys", SimpleNamespace(platform=platform))
+    window.spelling.status = Status(library=True, dictionaries={"en-US": "/x/en_US"})
     window.spelling.checker = FakeSpell()
-    window.spelling.checker.sources = window.spell_status.selected()
-    window.build_menus()
+    window.spelling.checker.sources = window.spelling.status.selected()
+    menus.build_menus(window)
     mac = platform == "darwin"
     help_key = "Ctrl+Shift+H" if mac else "F1"
     shortcuts_key = "Ctrl+Shift+K" if mac else "Shift+F1"
@@ -1446,7 +1459,7 @@ def test_settings_dialog_is_deleted_after_it_closes(window, accepted: bool) -> N
 
 
 def test_settings_selector_border_changes_when_focused(window, app) -> None:
-    dlg = SettingsDialog(window.settings, window.t, window)
+    dlg = make_settings_dialog(window)
     dlg.show()
     try:
         dlg.sheets_dir.setFocus()
@@ -1491,7 +1504,7 @@ def test_settings_switch_to_directory_with_directory_link(
         link.symlink_to(music, target_is_directory=True)
 
     window.editor.setPlainText("7 + 8")
-    assert window._dirty, (
+    assert window.controller.dirty, (
         f"edit was not marked for saving: current={window.current}, "
         f"read_only={window.editor.isReadOnly()}, signals_blocked={window.editor.signalsBlocked()}"
     )
@@ -1508,9 +1521,9 @@ def test_settings_switch_to_directory_with_directory_link(
 
     assert old_store.read(old_sheet) == "7 + 8", window.message_label.text()
     assert window.store.root == documents
-    assert window.sidebar.store is window.store
+    assert window.sidebar.controller.service.repository is window.store
     assert window.settings.sheets_dir == str(documents)
-    assert Settings.load().sheets_dir == str(documents)
+    assert saved_settings().sheets_dir == str(documents)
     assert window.current == ("sheet", new_sheet)
     assert window.editor.toPlainText() == "5 + 6"
     assert window.store.read(new_sheet) == "5 + 6"
@@ -1547,13 +1560,13 @@ def test_settings_keeps_unsaved_sheet_when_save_fails(
         window.open_settings()
 
     assert window.store is old_store
-    assert window.sidebar.store is old_store
+    assert window.sidebar.controller.service.repository is old_store
     assert window.settings is old_settings
-    assert Settings.load().sheets_dir == str(old_store.root)
+    assert saved_settings().sheets_dir == str(old_store.root)
     assert window.current == ("sheet", old_sheet)
     assert window.editor.document() is document
     assert window.editor.toPlainText() == "7 + 8"
-    assert window._dirty
+    assert window.controller.dirty
     assert old_store.read(old_sheet) == old_text
     assert store.read(old_sheet) == "5 + 6"
     assert window.message_label.text() == "sheet is locked"
@@ -1562,12 +1575,12 @@ def test_settings_keeps_unsaved_sheet_when_save_fails(
 
     assert old_store.read(old_sheet) == "7 + 8"
     assert window.store.root == destination
-    assert window.sidebar.store is window.store
-    assert Settings.load().sheets_dir == str(destination)
+    assert window.sidebar.controller.service.repository is window.store
+    assert saved_settings().sheets_dir == str(destination)
     assert window.current == ("sheet", old_sheet)
     assert window.editor.toPlainText() == "5 + 6"
     assert window.store.read(old_sheet) == "5 + 6"
-    assert not window._dirty
+    assert not window.controller.dirty
 
 
 def test_dialog_buttons_have_no_stock_icons(app) -> None:
@@ -1575,7 +1588,7 @@ def test_dialog_buttons_have_no_stock_icons(app) -> None:
 
 
 def test_ligature_sample_follows_checkbox(window) -> None:
-    dlg = SettingsDialog(window.settings, window.t, window)
+    dlg = make_settings_dialog(window)
     calt = QFont.Tag("calt")
     dlg.ligatures.setChecked(False)
     assert dlg.ligature_sample.font().featureValue(calt) == 0
@@ -1586,7 +1599,9 @@ def test_ligature_sample_follows_checkbox(window) -> None:
 def test_a_freed_sidebar_leaves_no_timer_behind(app, tmp_path, monkeypatch) -> None:
     errors: list[BaseException] = []
     monkeypatch.setattr(sys, "excepthook", lambda _type, error, _tb: errors.append(error))
-    sidebar = Sidebar(SheetStore(tmp_path / "sheets"), lambda key, **_: key)
+    sidebar = Sidebar(
+        SidebarController.for_store(SheetStore(tmp_path / "sheets")), lambda key, **_: key
+    )
     sidebar.rebuild()
     shiboken6.delete(sidebar)
     app.processEvents()
@@ -1678,9 +1693,9 @@ def test_startup_builds_the_sidebar_once_and_keeps_the_saved_sheet(
         scans.append(store.root)
         return tree(store, before_scan=before_scan)
 
-    def save_settings(settings):
+    def save_settings(settings, repository):
         saves.append(settings.last_sheet)
-        save(settings)
+        save(settings, repository)
 
     monkeypatch.setattr(SheetStore, "tree", read_tree)
     monkeypatch.setattr(Settings, "save", save_settings)
@@ -1691,7 +1706,7 @@ def test_startup_builds_the_sidebar_once_and_keeps_the_saved_sheet(
     assert str(store.root / "Work") in window.sidebar.watcher.directories()
     window.open_sheet(other)
     assert saves == [other]
-    assert Settings.load().last_sheet == other
+    assert saved_settings().last_sheet == other
 
 
 def test_startup_opens_pinned_sheet_if_remembered_sheet_disappears(
@@ -1720,7 +1735,7 @@ def test_startup_opens_pinned_sheet_if_remembered_sheet_disappears(
     assert warnings == []
     assert window.current == ("sheet", fallback)
     assert window.editor.toPlainText() == "2"
-    assert Settings.load().last_sheet == fallback
+    assert saved_settings().last_sheet == fallback
 
 
 def test_sidebar_picks_up_directory_added_during_startup(
@@ -1761,17 +1776,17 @@ def test_unknown_settings_fall_back_to_defaults(app) -> None:
     }.items():
         qs.setValue(key, value)
     qs.sync()
-    s = Settings.load()
+    prefs = saved_settings()
     qs.clear()
-    assert (s.language, s.theme, s.number_style, s.time_format, s.dollar) == (
+    assert (prefs.language, prefs.theme, prefs.number_style, prefs.time_format, prefs.dollar) == (
         "en",
         "dark",
         "comma_dot",
         "24h",
         "USD",
     )
-    assert (s.font_size, s.max_decimals) == (14, 20)
-    assert s.colours == "glacier"
+    assert (prefs.font_size, prefs.max_decimals) == (14, 20)
+    assert prefs.colours == "glacier"
 
 
 @pytest.mark.parametrize(
@@ -1793,8 +1808,8 @@ def test_format_preferences_on_startup(window_settings, open_window, saved, expe
 
     restored = open_window()
     assert (restored.settings.number_style, restored.settings.time_format) == expected
-    assert restored.editor.config.number_style == expected[0]
-    assert restored.editor.opts.time_24h == (expected[1] == "24h")
+    assert restored.editor.calculation.config.number_style == expected[0]
+    assert restored.editor.calculation.opts.time_24h == (expected[1] == "24h")
 
 
 def test_legacy_date_order_uses_24_hour_default(window_settings, open_window, monkeypatch) -> None:
@@ -1811,7 +1826,7 @@ def test_legacy_date_order_uses_24_hour_default(window_settings, open_window, mo
     monkeypatch.setattr(SettingsDialog, "exec", accept)
     restored.open_settings()
     assert restored.editor.result_text(0) == "3:45:00pm"
-    assert Settings.load().time_format == "12h"
+    assert saved_settings().time_format == "12h"
     assert open_window().editor.result_text(0) == "3:45:00pm"
 
 
@@ -1857,7 +1872,7 @@ def test_failed_save_keeps_edited_sheet_open(window, monkeypatch, action) -> Non
     assert window.current == ("sheet", first)
     assert window.editor.document() is document
     assert window.editor.toPlainText() == "1 + 1 + 5"
-    assert window._dirty
+    assert window.controller.dirty
     assert window.file_watcher.files() == watched
     assert window.settings.last_sheet == first
     assert store.all_sheets() == sheets
@@ -1901,12 +1916,12 @@ def test_save_conflict_can_recover_edits_to_a_separate_sheet(window, monkeypatch
     with monkeypatch.context() as blocked:
         blocked.setattr(store, "create_sheet", fail_create)
         blocked.setattr(QMessageBox, "warning", lambda *_: None)
-        window.save_copy_button.click()
+        window.conflict_notice.save_copy.click()
     assert window.conflict_notice.isVisible()
     assert window.editor.toPlainText() == "local edits"
     assert window.current == ("sheet", original)
 
-    window.save_copy_button.click()
+    window.conflict_notice.save_copy.click()
     _, copy = window.current
     assert copy != original and copy.startswith("Expenses/")
     assert store.read(copy) == "local edits"
@@ -2013,7 +2028,7 @@ def test_editor_shortcuts_follow_focus_while_a_menu_is_open(window, app) -> None
     ed = window.editor
     ed.setPlainText("5\nmonthly =")
     ed.moveCursor(QTextCursor.MoveOperation.End)
-    window.build_menus()
+    menus.build_menus(window)
     menu = window.menuBar().actions()[1].menu()
     position = window.mapToGlobal(window.rect().center())
     shortcut = QKeySequence("Ctrl+T")
@@ -2189,12 +2204,14 @@ def test_ukrainian_month_completion_for_input_method(window, app) -> None:
     assert ed.toPlainText() == "18 січня"
 
 
-def test_failed_rates_url_test_is_red(window, app, monkeypatch) -> None:
-    dlg = SettingsDialog(window.settings, window.t, window)
-    result = (None, "<b>Host not found</b>")
-    monkeypatch.setattr(settings_dialog, "fetch_rates", lambda manager, url, done: done(*result))
+def test_rates_url_shows_only_latest_result_and_marks_errors_red(window, app) -> None:
+    replies = []
+    dlg = SettingsDialog(
+        window.settings, window.t, window, fetch=lambda url, done: replies.append(done)
+    )
     dlg.rates_url.setText("https://example.invalid/rates")
     dlg._test_url()
+    replies.pop()(None, "<b>Host not found</b>")
     pump(app)
     assert "<b>Host not found</b>" in dlg.test_result.text()
     assert dlg.test_result.textFormat() == Qt.TextFormat.PlainText
@@ -2204,8 +2221,15 @@ def test_failed_rates_url_test_is_red(window, app, monkeypatch) -> None:
         dlg.test_result.palette().color(dlg.test_result.foregroundRole()).name()
         == window.theme.error
     )
-    result = (RateTable.parse('{"base":"USD","rates":{"EUR":0.9}}'), "")
     dlg._test_url()
+    dlg.rates_url.setText("https://second.invalid/rates")
+    assert dlg.test_result.isHidden()
+    dlg._test_url()
+    dlg._test_url()
+    previous_url, earlier, latest = replies
+    latest(RateTable.parse('{"base":"USD","rates":{"EUR":0.9}}'), "")
+    earlier(None, "earlier timeout")
+    previous_url(None, "obsolete")
     assert dlg.test_result.text() == window.t("test_ok", count=2, base="USD")
     assert (
         dlg.test_result.palette().color(dlg.test_result.foregroundRole()).name()
@@ -2304,7 +2328,7 @@ def test_ctrl_t_and_ctrl_l_type_total_and_references(window, app) -> None:
     QTest.keySequence(ed, QKeySequence("Ctrl+T"))
     assert ed.toPlainText().endswith("\nmonthly = total")
     window.set_focus_mode(True)
-    window.build_menus()
+    menus.build_menus(window)
     QTest.keyClick(ed, Qt.Key.Key_Return)
     QTest.keyClicks(ed, "2 *")
     QTest.keySequence(ed, QKeySequence("Ctrl+L"))
@@ -2366,7 +2390,7 @@ def test_activation_refreshes_editor_shortcuts_without_focus_changed(
     tree = window.sidebar.tree
     previous_focus, target = (tree, editor) if pane == "sheet" else (editor, tree)
     previous_focus.setFocus()
-    window.build_menus()
+    menus.build_menus(window)
     action = window._actions["insert_total"]
     assert action.isEnabled() == (previous_focus is editor)
     text = "5\nmonthly ="
@@ -2673,10 +2697,10 @@ def pretend_os(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
 def test_spelling_toggle_and_settings(window, app, monkeypatch: pytest.MonkeyPatch) -> None:
     pretend_os(monkeypatch, "linux")
     status = Status(library=True, dictionaries={"en-US": "/x/en_US"})
-    window.spell_status = status
+    window.spelling.status = status
     window.spelling.checker = FakeSpell()
     window.spelling.checker.sources = status.selected()
-    window.build_menus()
+    menus.build_menus(window)
     view = window.menuBar().actions()[2].menu()
     act = next(a for a in view.actions() if a.text() == "Check Spelling")
     assert act.isEnabled() and not act.isChecked()
@@ -2684,8 +2708,8 @@ def test_spelling_toggle_and_settings(window, app, monkeypatch: pytest.MonkeyPat
 
     window._toggle_spelling()
     assert window.settings.spell_check and window.editor.spell is window.spelling.checker
-    assert Settings.load().spell_check
-    dlg = SettingsDialog(window.settings, window.t, window)
+    assert saved_settings().spell_check
+    dlg = make_settings_dialog(window)
     assert dlg.spell_check.isEnabled() and dlg.spell_check.isChecked()
     assert dlg.spell_hint.text() == "English, with the system's Hunspell dictionaries. " + (
         "No dictionary for Ukrainian. To add it: sudo apt install hunspell-uk"
@@ -2783,7 +2807,7 @@ def test_spelling_discovery_leaves_the_editor_usable_while_it_runs(
     finally:
         release.set()
     wait_for(app, lambda: bool(opened))
-    assert window.spell_status is status
+    assert window.spelling.status is status
 
 
 def test_missing_english_dictionary_warning_at_startup(
@@ -2808,11 +2832,11 @@ def test_missing_english_dictionary_warning_at_startup(
     assert "Spell Check in Settings" in messages[0]
     window.open_settings()
     assert len(messages) == 1
-    assert Settings.load().spell_english == "en-GB"
+    assert saved_settings().spell_english == "en-GB"
 
 
 def test_missing_english_dictionary_warning_with_only_ukrainian(window, monkeypatch) -> None:
-    window.spell_status = Status(library=True, dictionaries={"uk-UA": "uk-UA"})
+    window.spelling.status = Status(library=True, dictionaries={"uk-UA": "uk-UA"})
     window.settings.spell_english = "en-GB"
     messages = []
     monkeypatch.setattr(window, "_show_spelling_warning", messages.append)
@@ -2857,12 +2881,12 @@ def test_spelling_can_reset_to_automatic_without_usable_dictionaries(
     assert "English spell check is off" in messages[0]
     assert "choose Automatic" in messages[0]
     window.open_settings()
-    saved = Settings.load()
+    saved = saved_settings()
     assert saved.spell_english == "auto" and saved.spell_check
     assert window.close()
 
     reopened = open_window()
-    wait_for(app, lambda: reopened.spell_status is not None)
+    wait_for(app, lambda: reopened.spelling.status is not None)
     assert reopened.settings.spell_english == "auto"
     assert len(messages) == 1
 
@@ -2886,15 +2910,15 @@ def test_spelling_greyed_out_without_hunspell(
     window, monkeypatch: pytest.MonkeyPatch, status: Status, hint: str
 ) -> None:
     pretend_os(monkeypatch, "linux")
-    window.spell_status = status
+    window.spelling.status = status
     window.settings.spell_check = True
-    window.build_menus()
+    menus.build_menus(window)
     window.apply_settings()
     view = window.menuBar().actions()[2].menu()
     act = next(a for a in view.actions() if a.text() == "Check Spelling")
     assert not act.isEnabled() and not act.isChecked()
     assert window.editor.spell is None
-    dlg = SettingsDialog(window.settings, window.t, window)
+    dlg = make_settings_dialog(window)
     assert not dlg.spell_check.isEnabled()
     assert hint in dlg.spell_hint.text()
     assert dlg.result_settings().spell_check
@@ -2994,7 +3018,7 @@ def test_selecting_uk_english_changes_spelling_in_the_open_sheet(window, app, mo
     )
     status = installed
     monkeypatch.setattr(main_window, "probe", lambda: status)
-    window.spell_status = status
+    window.spelling.status = status
     window.new_sheet("")
     window.editor.setPlainText("// color colour\n")
 
@@ -3013,7 +3037,7 @@ def test_selecting_uk_english_changes_spelling_in_the_open_sheet(window, app, mo
     window.open_settings()
     british = wait_for_spelling(window, app)
 
-    assert Settings.load().spell_english == "en-GB"
+    assert saved_settings().spell_english == "en-GB"
     assert underlined(window.editor, 0) == ["color"]
     assert "colour" in british.suggest("color")
     assert british.check("colur")
@@ -3027,7 +3051,7 @@ def test_selecting_uk_english_changes_spelling_in_the_open_sheet(window, app, mo
     assert underlined(window.editor, 0) == ["colour"]
     assert len(messages) == 1
     assert "Calculon is using US English" in messages[0]
-    assert Settings.load().spell_english == "en-GB"
+    assert saved_settings().spell_english == "en-GB"
 
     status = installed
     window.open_settings()
@@ -3042,7 +3066,7 @@ def test_spelling_loads_real_dictionaries_in_background(
 ) -> None:
     directories = {str(Path(base).parent) for base in SYSTEM_SPELLING.dictionaries.values()}
     monkeypatch.setenv("DICPATH", os.pathsep.join(sorted(directories)))
-    window.spell_status = probe()
+    window.spelling.status = probe()
     window.new_sheet("")
     window.editor.setPlainText("Taxi to airprot\n")
     window._toggle_spelling()
@@ -3255,7 +3279,7 @@ def test_always_on_top_menu_toggles_without_losing_placement_or_edits(
         assert window._actions["always_on_top"].isChecked() is enabled
         expected_icon = icons.icon("pin" if enabled else "unpin").pixmap(20).toImage()
         assert window._actions["always_on_top"].icon().pixmap(20).toImage() == expected_icon
-        assert Settings.load().always_on_top is enabled
+        assert saved_settings().always_on_top is enabled
         assert window.isVisible()
         assert window.geometry() == geometry
         assert window.editor.document() is document
@@ -3358,7 +3382,7 @@ def test_always_on_top_rebuilt_menus_and_settings_keep_choice(window, app, theme
     expected_icon = icons.icon("pin").pixmap(20).toImage()
     assert window._actions["always_on_top"].icon().pixmap(20).toImage() == expected_icon
     assert window.windowFlags() & TOP
-    dialog = SettingsDialog(window.settings, window.t, window)
+    dialog = make_settings_dialog(window)
     try:
         assert dialog.result_settings().always_on_top
     finally:
@@ -3409,12 +3433,16 @@ def test_a_message_takes_the_place_of_the_total(window, app) -> None:
     assert window.total_label.isVisible() and not message.isVisible()
 
 
-NoError = QNetworkReply.NetworkError.NoError
+class FakeReply(QObject):
+    finished = Signal()
 
-
-class FakeReply:
-    def __init__(self, error: QNetworkReply.NetworkError, body: bytes = b"") -> None:
+    def finish(
+        self,
+        body: bytes = b"",
+        error: QNetworkReply.NetworkError = QNetworkReply.NetworkError.NoError,
+    ) -> None:
         self._error, self._body = error, body
+        self.finished.emit()
 
     def error(self) -> QNetworkReply.NetworkError:
         return self._error
@@ -3422,14 +3450,17 @@ class FakeReply:
     def read(self, _max: int) -> QByteArray:
         return QByteArray(self._body)
 
-    def deleteLater(self) -> None:
-        pass
+
+@pytest.fixture
+def release_reply():
+    return FakeReply()
 
 
 @pytest.fixture
-def about(window, app, monkeypatch: pytest.MonkeyPatch):
+def about(window, app, monkeypatch: pytest.MonkeyPatch, release_reply):
     opened = []
-    monkeypatch.setattr(AboutDialog, "check", lambda self: None)
+    manager = SimpleNamespace(get=lambda request: release_reply)
+    monkeypatch.setattr(releases, "QNetworkAccessManager", lambda parent: manager)
     monkeypatch.setattr(AboutDialog, "exec", lambda self: opened.append(self) or 0)
     window.about()
     dlg = opened[0]
@@ -3445,8 +3476,8 @@ def test_about_spins_while_it_checks(about, window) -> None:
     assert about.status.text() == window.t("update_checking")
 
 
-def test_about_links_to_a_newer_release(about) -> None:
-    about.finished_check(FakeReply(NoError, b'{"tag_name": "v99.0.0"}'))
+def test_about_links_to_a_newer_release(about, release_reply) -> None:
+    release_reply.finish(b'{"tag_name": "v99.0.0"}')
     assert not about.spinner.isVisible()
     assert not about.spinner._timer.isActive()
     assert "href='https://github.com/sprytnyk/calculon/releases/tag/v99.0.0'" in (
@@ -3455,14 +3486,14 @@ def test_about_links_to_a_newer_release(about) -> None:
     assert about.status.openExternalLinks()
 
 
-def test_about_says_up_to_date_in_the_accent(about, window) -> None:
-    about.finished_check(FakeReply(NoError, b'{"tag_name": "v0.0.0"}'))
+def test_about_says_up_to_date_in_the_accent(about, window, release_reply) -> None:
+    release_reply.finish(b'{"tag_name": "v0.0.0"}')
     assert about.status.text() == window.t("update_none")
     assert window.theme.accent in about.status.styleSheet()
 
 
-def test_about_says_when_the_check_failed(about, window) -> None:
-    about.finished_check(FakeReply(QNetworkReply.NetworkError.HostNotFoundError))
+def test_about_says_when_the_check_failed(about, window, release_reply) -> None:
+    release_reply.finish(error=QNetworkReply.NetworkError.HostNotFoundError)
     assert not about.spinner.isVisible()
     assert about.status.text() == window.t("update_failed")
     assert about.status.styleSheet() == ""

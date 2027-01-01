@@ -2,7 +2,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..storage import Node, SheetStore
+from ..documents import display_name
+from ..repositories.sheets import Node, SheetStore
 
 
 @dataclass
@@ -21,22 +22,24 @@ class Contents:
     pinned: list[Node]
     trash: list[TrashEntry]
     trash_count: int
+    hits: list[Node] | None
+
+    def is_pinned(self, key: str) -> bool:
+        return any(node.rel == key for node in self.pinned)
 
 
 class SidebarService:
     def __init__(self, repository: SheetStore):
         self.repository = repository
 
-    def contents(self, watch: Callable[[Path], None], reload_meta: bool) -> Contents:
+    def contents(self, watch: Callable[[Path], bool], reload_meta: bool, query: str) -> Contents:
         store = self.repository
-        watch(store.root)
-        if reload_meta:
+        if watch(store.root) or reload_meta:
             store.reload()
         tree = store.tree(before_scan=watch)
-        if store.trash_dir.is_dir():
-            watch(store.trash_dir)
-        trashed = store.trashed()
-        return Contents(tree, store.pinned(), self._trash_tree(trashed), len(trashed))
+        trashed = store.trashed(watch=watch)
+        hits = self.search(query) if query else None
+        return Contents(tree, store.pinned(), self._trash_tree(trashed), len(trashed), hits)
 
     def _trash_tree(self, trashed: list[tuple[str, str]]) -> list[TrashEntry]:
         roots = []
@@ -68,24 +71,15 @@ class SidebarService:
         return roots
 
     def search(self, query: str) -> list[Node]:
-        return [
-            Node(self.repository.display_name(rel), rel, False)
-            for rel in self.repository.search(query)
-        ]
+        return [Node(display_name(rel), rel, False) for rel in self.repository.search(query)]
 
     def set_pinned(
         self, rel: str, pinned: bool, *, target: str | None = None, after: bool = False
     ) -> None:
-        if not pinned:
+        if pinned:
+            self.repository.pin(rel, target=target, after=after)
+        else:
             self.repository.unpin(rel)
-            return
-        index = None
-        if target is not None:
-            pins = self.repository.meta["pinned"]
-            index = pins.index(target) + int(after)
-            if rel in pins and pins.index(rel) < index:
-                index -= 1
-        self.repository.pin(rel, index)
 
     def move_index(self, rel: str, directory: str, target: str, *, after: bool) -> int | None:
         node = self.repository.tree()
