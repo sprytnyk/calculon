@@ -211,16 +211,27 @@ to `uv run pytest tests` to include these checks alongside the source tests.
 
 ### How the app fits together
 
-Qt widgets in `calculon/ui` draw the window and handle input. Controllers in
-`calculon/controllers` translate those actions into calls to services.
-`WorkspaceController.open` connects each workspace to its own session, sidebar
-and file sync service.
+Start with [application.py](calculon/application.py). Each time you open a
+sheets directory, it connects a new workspace to its sheet store and tab
+session. The sidebar and the workspace share one creation service so that a
+new note remembers the directory you selected.
 
-For example, the sidebar tells `CreationService` when you select a sheet or
-directory. Selecting a heading leaves that choice alone. When you save a
-draft, `Workspace` uses the directory the draft remembers. `SheetStore` writes
-the file. The repositories in `calculon/repositories` handle other data,
-including draft text, tab layouts, preferences and exchange rates.
+| When you need to change | Start in |
+| --- | --- |
+| Widget layout, menus, shortcuts or file watches | [ui](calculon/ui) |
+| How an edit, tab switch or background result changes the window's state | [controllers](calculon/controllers) |
+| Saving, recovering notes, calculating a sheet or retrying a rates request | [services](calculon/services) |
+| File formats, atomic writes, settings, dictionaries or network requests | [repositories](calculon/repositories) |
+| Expression syntax, arithmetic or formatting | [engine](calculon/engine) |
+
+For example, when you save a sheet, `WorkspaceController` tracks which
+version you saw in the conflict notice. `FileSyncService` compares the
+editor text with the file. The repository checks the disk text again just
+before replacing the file. You can test that whole path without starting
+Qt in [test_workspace_controller.py](tests/test_workspace_controller.py).
+
+To compare calculation results against local `HEAD` with the same clock
+and rates, run `uv --no-cache run --offline --no-sync python -m scripts.compare_sheets`.
 
 ## Release
 
