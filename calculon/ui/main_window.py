@@ -112,9 +112,10 @@ class MainWindow(QMainWindow):
         open_workspace: Callable[[str], tuple[WorkspaceController, list[str]]] = create_workspace,
     ) -> None:
         super().__init__()
-        self.window_settings = (
-            window_settings if window_settings is not None else SettingsRepository()
-        )
+        if window_settings is None:
+            window_settings = SettingsRepository()
+            window_settings.store.setParent(self)
+        self.window_settings = window_settings
         self.settings = settings or Settings.load(self.window_settings)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, self.settings.always_on_top)
         self.theme = themes.resolve(self.settings.theme, self.settings.colours)

@@ -1596,6 +1596,11 @@ def test_ligature_sample_follows_checkbox(window) -> None:
     assert not dlg.ligature_sample.font().isFeatureSet(calt)
 
 
+def test_window_owns_its_default_settings_store(open_window) -> None:
+    window = open_window(show=False)
+    assert window.window_settings.store.parent() is window
+
+
 def test_a_freed_sidebar_leaves_no_timer_behind(app, tmp_path, monkeypatch) -> None:
     errors: list[BaseException] = []
     monkeypatch.setattr(sys, "excepthook", lambda _type, error, _tb: errors.append(error))
